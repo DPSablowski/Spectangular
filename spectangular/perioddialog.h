@@ -73,6 +73,7 @@ private:
     void fillValues(const QString &keep);
     void sourceChanged();
     QString activeFile() const;
+    QString file() const;
     void showPhase(int peakRow);
 
     MainData md;

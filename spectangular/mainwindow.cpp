@@ -103,6 +103,7 @@ int g_lsqrThreadsLast = 0;        // threads of the last LSQR solve (status line
 bool g_abortableRun = false;     // optimisation / error estimation running: Abort ends a solve
 int optimisationFinished=0;  // 1: optimisation finished normally (exit code in batch mode)
 int batchOverwrite=0;  // --overwrite: overwrite existing start files
+int batchFlux = 0;        // --fluxratios: batch run of "Optimise flux ratios"
 int batchThreads=0;    // --threads N: number of cores in batch mode (0: default)
 const unsigned kDefaultCores = 2;   // default number of cores (see the constructor)
 unsigned int cores;
@@ -762,6 +763,16 @@ int MainWindow::runBatch(const QString &configName)
         ui->spinBox_8->setValue(std::min(batchThreads, ui->spinBox_8->maximum()));
     }
     cout<<"Cores used: "<<dis::threads()<<endl;
+    if(batchFlux==1){
+        error = 0;
+        MainWindow::on_pushButton_13_clicked();  // optimise the flux ratios
+        if(error==1){
+            cerr<<"Optimisation of the flux ratios did not finish."<<endl;
+            return 1;
+        }
+        cout<<"The END."<<endl;
+        return 0;
+    }
     MainWindow::on_pushButton_4_clicked();      // optimise
     if(optimisationFinished!=1){
         cerr<<"Optimisation did not finish."<<endl;
@@ -4003,9 +4014,11 @@ bool MainWindow::optimiseLM(std::ofstream &LogFile, std::ofstream &soptd)
                   !ui->checkBox_36->isChecked(), !ui->checkBox_37->isChecked(), !ui->checkBox_35->isChecked(),
                   !ui->checkBox_38->isChecked()};
     std::vector<std::string> names;
-    std::vector<int> elIdx;
+    std::vector<int> elIdx, alphaFree;
     arma::vec x0, h;
     if(rvMode){
+        if(ui->checkBox_alphaA->isChecked() || ui->checkBox_alphaB->isChecked())
+            LogFile<<"The amplitudes of the 2phi line strengths are fitted in orbit mode only; kept at their values here."<<endl;
         const int n = sb1 ? num : 2*num;
         x0.set_size(n);
         h.set_size(n);
@@ -4025,19 +4038,29 @@ bool MainWindow::optimiseLM(std::ofstream &LogFile, std::ofstream &soptd)
             if(pvf[e]) LogFile<<elName[e]<<" locked ";
             else elIdx.push_back(e);
         }
-        if(elIdx.empty()){
+        // amplitudes of the line strengths varying with 2 phi (orbit mode only)
+        if(ui->checkBox_alphaA->isChecked()) alphaFree.push_back(0);
+        if(ui->checkBox_alphaB->isChecked() && !sb1) alphaFree.push_back(1);
+        if(elIdx.empty() && alphaFree.empty()){
             reportError("Error 37: All orbital elements are locked.");
             return false;
         }
-        x0.set_size(elIdx.size());
-        h.set_size(elIdx.size());
-        for(size_t i=0; i<elIdx.size(); i++){
+        const size_t nEl = elIdx.size();
+        x0.set_size(nEl+alphaFree.size());
+        h.set_size(nEl+alphaFree.size());
+        for(size_t i=0; i<nEl; i++){
             x0(i) = orbele[elIdx[i]];
             h(i) = 1e-4*dorbele[elIdx[i]];
             if(!(std::fabs(h(i))>0)) h(i) = 1e-8*std::max(1.0, std::fabs(x0(i)));
             names.push_back(elName[elIdx[i]]);
         }
-        LogFile<<endl<<"Levenberg-Marquardt on orbital parameters ("<<elIdx.size()<<" free)."<<endl;
+        for(size_t k=0; k<alphaFree.size(); k++){
+            x0(nEl+k) = (alphaFree[k]==0 ? ui->doubleSpinBox_alphaA : ui->doubleSpinBox_alphaB)->value();
+            h(nEl+k) = 2e-4;
+            names.push_back(alphaFree[k]==0 ? "alpha_A" : "alpha_B");
+        }
+        LogFile<<endl<<"Levenberg-Marquardt on orbital parameters ("<<elIdx.size()<<" free"
+               <<(alphaFree.empty() ? "" : ", plus the amplitudes of the 2phi line strengths")<<")."<<endl;
         if(!pvf[4]){
             cout<<kGammaNote<<endl;
             LogFile<<kGammaNote<<endl;
@@ -4127,6 +4150,11 @@ bool MainWindow::optimiseLM(std::ofstream &LogFile, std::ofstream &soptd)
             return true;
         }
         for(size_t i=0; i<elIdx.size(); i++) orbele[elIdx[i]] = x(i);
+        for(size_t k=0; k<alphaFree.size(); k++){
+            const double v = x(elIdx.size()+k);
+            if(!(std::fabs(v)<=0.5)) return false;
+            (alphaFree[k]==0 ? ui->doubleSpinBox_alphaA : ui->doubleSpinBox_alphaB)->setValue(v);
+        }
         if(!orbit::elementsValid(orbele[0], orbele[1])) return false;
         RVCalcCheck = 0;
         MainWindow::VAmplitudeA();
@@ -4161,9 +4189,11 @@ bool MainWindow::optimiseLM(std::ofstream &LogFile, std::ofstream &soptd)
     lm::Options opt;
     opt.h = fixMeans ? arma::vec(ny, arma::fill::value(h(0))) : h;   // Q orthonormal: same step length
     opt.maxIter = std::max(1, zaehler);
-    // converged when the model predicts less than 0.002 in chi^2 still to gain (the model
-    // curvature can be several times too large, the true remainder is then still < ~0.01;
-    // MC tests: 0.002-0.009 above the Nelder-Mead minimum); sigma^2 from S/N or S/bins
+    // converged when the model predicts less than the set value in chi^2 still to gain (default
+    // 0.1; the curvature of the model can be several times too large, the true remainder is then
+    // smaller; earlier versions used 0.002, which follows weakly determined directions for
+    // many iterations; MC tests with 0.002: 0.002-0.009 above the Nelder-Mead minimum);
+    // sigma^2 from S/N or S/bins
     const double known = knownSigma2();
     double tolSigma2 = known;
     if(!(tolSigma2>0)){
@@ -4171,7 +4201,11 @@ bool MainWindow::optimiseLM(std::ofstream &LogFile, std::ofstream &soptd)
         if(resid(fixMeans ? arma::vec(ny, arma::fill::zeros) : x0, r0, false) && r0.n_elem>0)
             tolSigma2 = arma::dot(r0, r0)/double(r0.n_elem);
     }
-    opt.tolS = 0.002*tolSigma2;
+    // Auto Stop (Optimisation tab, default on, delta chi^2 0.1): predicted remaining gain or mean gain
+    // per accepted step over the last 5 steps below delta chi^2; without Auto Stop 0.002 as before
+    const bool autoStop = ui->checkBox_23->isChecked();
+    opt.tolS = (autoStop ? ui->doubleSpinBox_17->value() : 0.002)*tolSigma2;
+    opt.gainWindow = autoStop ? 5 : 0;
     opt.relTolS = 1e-12;
     r1 = 0.0;      // DivideConquer: every improvement is written
     LogFile<<setprecision(15);
@@ -4188,14 +4222,20 @@ bool MainWindow::optimiseLM(std::ofstream &LogFile, std::ofstream &soptd)
         const arma::vec y0 = fixMeans ? arma::vec(ny, arma::fill::zeros) : x0;
         opt.maxIter = std::max(1, maxIterAll-itOffset);
         res = lm::minimize(y0, resid, opt, [&]{ return abortt==1; },
-            [&](int it, const arma::vec &, double S){
+            [&](int it, const arma::vec &yy, double S){
                 lmIt = itOffset+it;
                 ui->spinBox_4->setValue(lmIt);
                 // convergence plot: accepted steps only (trial steps of the line search and
                 // rejected steps would appear as spikes)
                 soptd<<lmIt<<"\t"<<eval<<"\t"<<setprecision(15)<<std::sqrt(S)<<"\t"<<sigma2Now(std::sqrt(S))<<endl;
-                LogFile<<"Iteration "<<lmIt<<": Residuum "<<std::sqrt(S)<<endl;
-                cout<<"LM iteration "<<lmIt<<": residuum "<<std::sqrt(S)<<endl;
+                std::ostringstream ax;
+                if(!alphaFree.empty()){
+                    const arma::vec xx = toX(yy);
+                    for(size_t k=0; k<alphaFree.size(); k++)
+                        ax<<(alphaFree[k]==0 ? ", alpha_A " : ", alpha_B ")<<xx(elIdx.size()+k);
+                }
+                LogFile<<"Iteration "<<lmIt<<": Residuum "<<std::sqrt(S)<<ax.str()<<endl;
+                cout<<"LM iteration "<<lmIt<<": residuum "<<std::sqrt(S)<<ax.str()<<endl;
                 MainWindow::plot_functionvalues();
                 qApp->processEvents(QEventLoop::AllEvents);
             });
@@ -4318,6 +4358,25 @@ bool MainWindow::optimiseLM(std::ofstream &LogFile, std::ofstream &soptd)
 // Sets M, g_layout, bso1, bso2, Mn, Mm, dv and sets X to 0.
 // interactive=false: no dialogs (called from the optimisation).
 //****************************************
+// Variation of the line strengths with half the orbital period: c_j = -cos(2 (nu_j + omega)),
+// maximal at the conjunctions (line of sight in the orbital plane), mean over the spectra
+// removed. nu_j: true anomaly of the elements orbele at the time of spectrum j. Zeros without
+// times or with invalid elements.
+static std::vector<double> halfPeriodTerm(int num)
+{
+    std::vector<double> c(size_t(std::max(num, 0)), 0.0);
+    if(num<1 || otimes.size()<num || orbele.size()<7 || !orbit::elementsValid(orbele[0], orbele[1])) return c;
+    double mean = 0.0;
+    for(int j=0; j<num; j++){
+        const double nu = orbit::trueAnomaly(otimes[j], orbele[0], orbele[1], orbele[5]);
+        c[j] = -std::cos(2.0*(nu+orbele[6]));
+        mean += c[j];
+    }
+    mean /= num;
+    for(double &v : c) v -= mean;
+    return c;
+}
+
 bool MainWindow::buildDesignMatrix(bool interactive)
 {
     g_matrixValid = false;
@@ -4349,8 +4408,20 @@ bool MainWindow::buildDesignMatrix(bool interactive)
     spec.interp = cubic ? dis::Interpolation::Cubic : dis::Interpolation::Linear;
     spec.rvA.assign(RV1.begin(), RV1.begin()+num);
     if(sb2) spec.rvB.assign(RV3.begin(), RV3.begin()+num);
-    spec.wA.assign(Mval1.begin(), Mval1.begin()+num);
-    spec.wB.assign(Mval2.begin(), Mval2.begin()+num);
+    // strengths of A and B per spectrum: table (Editor / flux ratio) times the variation with 2 phi
+    std::vector<double> mA(Mval1.begin(), Mval1.begin()+num), mB(Mval2.begin(), Mval2.begin()+num);
+    const double alphaA = ui->doubleSpinBox_alphaA->value(), alphaB = ui->doubleSpinBox_alphaB->value();
+    if(alphaA!=0.0 || alphaB!=0.0){
+        const std::vector<double> c = halfPeriodTerm(num);
+        for(int j=0; j<num; j++){
+            mA[j] *= 1.0+alphaA*c[j];
+            mB[j] *= 1.0+alphaB*c[j];
+            if(!(mA[j]>=0.0) || !(mB[j]>=0.0) || !(mA[j]+mB[j]>0.0))
+                return fail("Error 57: The amplitudes of the 2phi line strengths make the strength of spectrum "+QString::number(j)+" negative.");
+        }
+    }
+    spec.wA = mA;
+    spec.wB = mB;
     spec.wT.assign(Mtel.begin(), Mtel.begin()+num);
     // barycentric correction (loadBaryCorr): orbit RVs to the observatory frame, or the static
     // lines shifted by BC in corrected spectra
@@ -4387,7 +4458,7 @@ bool MainWindow::buildDesignMatrix(bool interactive)
             return fail("Error 27: Data not read or inconsistent; please read data first.");
         }
         std::vector<double> ks;
-        for(int a=0; a<num; a++) if(Mval2[a]>0 && Mval1[a]>=0) ks.push_back(Mval1[a]/Mval2[a]);
+        for(int a=0; a<num; a++) if(mB[a]>0 && mA[a]>=0) ks.push_back(mA[a]/mB[a]);
         double kref = 1.0;
         if(!ks.empty()){
             std::nth_element(ks.begin(), ks.begin()+ks.size()/2, ks.end());
@@ -4400,8 +4471,8 @@ bool MainWindow::buildDesignMatrix(bool interactive)
             double rhoA, rhoB;
             fr::weights(kref, g_ratioShape[i], 1.0, rhoA, rhoB);
             for(int a=0; a<num; a++){
-                double wa = Mval1[a], wb = Mval2[a];
-                if(Mval2[a]>0 && Mval1[a]>=0) fr::weights(Mval1[a]/Mval2[a], g_ratioShape[i], Mval1[a]+Mval2[a], wa, wb);
+                double wa = mA[a], wb = mB[a];
+                if(mB[a]>0 && mA[a]>=0) fr::weights(mA[a]/mB[a], g_ratioShape[i], mA[a]+mB[a], wa, wb);
                 spec.wArow[size_t(a)*logbin+i] = wa/rhoA;
                 spec.wBrow[size_t(a)*logbin+i] = wb/rhoB;
             }
@@ -5562,7 +5633,7 @@ bool MainWindow::analyseSolution()
 {
     qPath = ui->lineEdit_4->text();
     if(!g_matrixValid || num<1 || logbin<8 || int(C.n_elem)!=num*logbin || M.n_rows!=C.n_elem || X.n_elem!=M.n_cols
-            || g_layout.cols()!=int(M.n_cols)){
+            || g_layout.cols()!=int(M.n_cols) || !(arma::accu(arma::abs(X))>0.0)){   // all zero: only data read, not solved
         reportError("Error 54: Analysis of the solution: there is no solution. Read data and Solve (or optimise) first.");
         return false;
     }
@@ -6942,7 +7013,8 @@ const char *const kSettingsExtra[] = {
     "lineEdit_tellw", "checkBox_tellfit", "doubleSpinBox_tdamp", "checkBox_tellrange", "lineEdit_tellrange",
     "doubleSpinBox_telldet", "checkBox_resstatic",
     "checkBox_anaFit", "lineEdit_anaFit", "checkBox_anaLines", "lineEdit_lines", "lineEdit_anaLines",
-    "lineEdit_lsGrid", "lineEdit_lsLines", "lineEdit_lsOut", "checkBox_lsSave"};
+    "lineEdit_lsGrid", "lineEdit_lsLines", "lineEdit_lsOut", "checkBox_lsSave",
+    "checkBox_alphaA", "checkBox_alphaB", "doubleSpinBox_alphaA", "doubleSpinBox_alphaB"};
 
 const char *const kSettingsHeaderV2 = "# Spectangular settings v2";
 
@@ -7044,6 +7116,10 @@ QString MainWindow::readSettings(const QString &fileName)
     ui->lineEdit_tellrange->setText("telluric_static.dat");
     ui->doubleSpinBox_telldet->setValue(5.0);
     ui->checkBox_resstatic->setChecked(false);
+    ui->checkBox_alphaA->setChecked(false);
+    ui->checkBox_alphaB->setChecked(false);
+    ui->doubleSpinBox_alphaA->setValue(0.0);
+    ui->doubleSpinBox_alphaB->setValue(0.0);
     ui->checkBox_anaFit->setChecked(true);
     ui->lineEdit_anaFit->setText("rv_oc.dat");
     ui->checkBox_anaLines->setChecked(true);
@@ -7728,6 +7804,18 @@ void MainWindow::on_pushButton_13_clicked()
         dOmega = M_PI/20;
     }
 
+    // Levenberg-Marquardt instead of Nelder-Mead (Method in the Optimisation tab)
+    if(ui->comboBox_method->currentIndex()==1){
+        LogFile<<"Method: Levenberg-Marquardt."<<endl;
+        if(!MainWindow::optimiseFluxRatiosLM(fratios, step, LogFile)) error = 1;
+        LogFile.close();
+        abortt=0;
+        optfratios=0;
+        MainWindow::enableButtons();
+        this->setCursor(QCursor(Qt::ArrowCursor));
+        return;
+    }
+
     LogFile<<"Alpha: "<<alpha<<"; Beta: "<<nmBeta<<"; Beta_tot: "<<btot<<"; Gamma: "<<Gamma<<"; Step: "<<step<<endl;
 
     LogFile<<endl;
@@ -8057,6 +8145,146 @@ void MainWindow::on_pushButton_13_clicked()
 
 }
 
+
+//****************************************
+// "Optimise flux ratios" with Levenberg-Marquardt (alternative to Nelder-Mead, Method in the
+// Optimisation tab): one ratio F_A/F_B per spectrum, parameters ln F (positive ratios), the
+// same residual vector, stop criteria and Auto Stop as for the orbit (optimiseLM). The orbit,
+// the RVs and the 2phi amplitudes stay as they are. Afterwards a simplex around the best
+// ratios is written to optval_flux.dat / optmat_flux.dat (as Nelder-Mead does).
+//****************************************
+bool MainWindow::optimiseFluxRatiosLM(const QVector<double> &fr0, double step, std::ofstream &LogFile)
+{
+    if(!ui->checkBox_14->isChecked()){
+        reportError("Error 41: Levenberg-Marquardt needs the residuum mode 'Mean' (sum of squares).");
+        return false;
+    }
+    if(!ui->checkBox_29->isChecked()){
+        reportError("Error 58: Levenberg-Marquardt for the flux ratios needs the criterion 'Residuum' "
+                    "(the slope criterion has no residual vector); use Nelder-Mead for the slope.");
+        return false;
+    }
+    const int n = num;
+    if(n<1 || fr0.size()<n) return false;
+    arma::vec x0(n), h(n, arma::fill::value(1e-4));   // step in ln F: 1e-4 relative
+    for(int j=0; j<n; j++){
+        if(!(fr0[j]>0) || !std::isfinite(fr0[j])){
+            reportError("Error 51: The flux ratio F_A/F_B (Data tab) must be positive.");
+            return false;
+        }
+        x0(j) = std::log(fr0[j]);
+    }
+    auto setParams = [&](const arma::vec &x){
+        for(int j=0; j<n; j++){
+            const double F = std::exp(x(j));
+            if(!(F>0) || !std::isfinite(F)) return false;
+            Mval1[j] = F/(1.0+F);
+            Mval2[j] = 1.0/(1.0+F);
+        }
+        return true;
+    };
+    auto resid = [&](const arma::vec &x, arma::vec &r, bool trial){
+        if(!setParams(x)) return false;
+        eval++;
+        ui->spinBox_5->setValue(eval);
+        qApp->processEvents(QEventLoop::AllEvents);
+        if(trial){
+            MainWindow::ConstructMatrix();
+            const double s = MainWindow::DivideConquer();
+            if(!(s<orbit::kInvalidPenalty)) return false;
+            if(upda==1){
+                upda = 0;
+                MainWindow::on_pushButton_6_clicked();
+            }
+        }
+        else{
+            if(!MainWindow::buildDesignMatrix(false)) return false;
+            if(!MainWindow::solveSystem(MainWindow::currentSolver())) return false;
+        }
+        r = MainWindow::residualVector(M*X);
+        return r.is_finite();
+    };
+
+    LogFile<<"Levenberg-Marquardt on the flux ratios of "<<n<<" spectra (parameters ln F_A/F_B)."<<endl;
+    if(ui->checkBox_alphaA->isChecked() || ui->checkBox_alphaB->isChecked()
+            || ui->doubleSpinBox_alphaA->value()!=0.0 || ui->doubleSpinBox_alphaB->value()!=0.0)
+        LogFile<<"Note: 2phi line strengths are set (alpha_A "<<ui->doubleSpinBox_alphaA->value()
+               <<", alpha_B "<<ui->doubleSpinBox_alphaB->value()<<"); they are kept and multiply the ratios."<<endl;
+
+    lm::Options opt;
+    opt.h = h;
+    opt.maxIter = std::max(1, ui->spinBox_3->value());
+    const double known = knownSigma2();
+    double tolSigma2 = known;
+    if(!(tolSigma2>0)){
+        arma::vec r0;
+        if(resid(x0, r0, false) && r0.n_elem>0) tolSigma2 = arma::dot(r0, r0)/double(r0.n_elem);
+    }
+    const bool autoStop = ui->checkBox_23->isChecked();
+    opt.tolS = (autoStop ? ui->doubleSpinBox_17->value() : 0.002)*tolSigma2;
+    opt.gainWindow = autoStop ? 5 : 0;
+    opt.relTolS = 1e-12;
+    r1 = 0.0;      // DivideConquer: every improvement is written
+    LogFile<<setprecision(15);
+
+    lm::Result res = lm::minimize(x0, resid, opt, [&]{ return abortt==1; },
+        [&](int it, const arma::vec &xx, double S){
+            ui->spinBox_4->setValue(it);
+            LogFile<<"Iteration "<<it<<": Residuum "<<std::sqrt(S)<<"; ratios:";
+            for(int j=0; j<n; j++) LogFile<<" "<<std::exp(xx(j));
+            LogFile<<endl;
+            cout<<"LM iteration "<<it<<": residuum "<<std::sqrt(S)<<endl;
+            qApp->processEvents(QEventLoop::AllEvents);
+        });
+    LogFile<<res.log;
+    if(!res.message.empty()){
+        LogFile<<res.message<<endl;
+        cerr<<res.message<<endl;
+        if(runow==0) ui->plainTextEdit_2->appendPlainText(QString::fromStdString(res.message));
+    }
+    if(res.aborted) abortt = 0;
+    if(!res.ok){
+        reportError("Error 42: "+QString::fromStdString(res.message));
+        return false;
+    }
+
+    // best ratios: state and output files belong to them
+    setParams(res.x);
+    MainWindow::ConstructMatrix();
+    const double rbest = MainWindow::DivideConquer();
+    MainWindow::on_pushButton_6_clicked();
+
+    // simplex around the best ratios (vertex i: ratio i + step, S from the curvature model)
+    {
+        std::ofstream o1((qPath+"/optval_flux.dat").toStdString().c_str());
+        std::ofstream o2((qPath+"/optmat_flux.dat").toStdString().c_str());
+        o1<<setprecision(14);
+        o2<<setprecision(14);
+        const double d = step>0 ? step : 0.1;
+        for(int v=0; v<=n; v++){
+            double S = res.S;
+            if(v>0 && res.JtJ.n_rows==arma::uword(n)){
+                const double F = std::exp(res.x(v-1));
+                const double dl = std::log(F+d)-std::log(F);
+                S += dl*dl*res.JtJ(v-1, v-1);
+            }
+            o1<<std::sqrt(S)<<endl;
+            for(int j=0; j<n; j++) o2<<std::exp(res.x(j))+((v>0 && j==v-1) ? d : 0.0)<<endl;
+        }
+    }
+
+    LogFile<<endl<<"Levenberg-Marquardt result after "<<res.iterations<<" steps ("<<res.jacobians
+           <<" Jacobians, "<<res.evaluations<<" evaluations): residuum "<<rbest
+           <<(res.converged ? ", converged" : "")<<endl;
+    LogFile<<" End Optimisation "<<endl;
+    LogFile<<" ratios after "<<res.iterations<<" Iterations and "<<eval<<" Evaluations of Optimisation: "<<endl;
+    for(int j=0; j<n; j++) LogFile<<std::exp(res.x(j))<<endl;
+    cout<<"Levenberg-Marquardt: residuum "<<rbest<<" after "<<res.iterations<<" steps, "
+        <<res.evaluations<<" evaluations"<<(res.converged ? " (converged)" : "")<<endl;
+    cout<<"Ratios after "<<res.iterations<<" Iterations and "<<eval<<" Evaluations:"<<endl;
+    for(int j=0; j<n; j++) cout<<setprecision(10)<<std::exp(res.x(j))<<endl;
+    return true;
+}
 
 void MainWindow::on_checkBox_29_clicked()
 {
@@ -8389,7 +8617,9 @@ void MainWindow::on_pushButton_lsScan_clicked()
     MainWindow::disableButtons();
     ui->pushButton_lsFind->setEnabled(false);
     ui->pushButton_lsScan->setEnabled(false);
+    g_abortableRun = true;          // Stop takes effect during a solve, too
     auto finish = [this](){
+        g_abortableRun = false;
         MainWindow::enableButtons();
         ui->pushButton_lsFind->setEnabled(true);
         ui->pushButton_lsScan->setEnabled(true);
@@ -8415,6 +8645,10 @@ void MainWindow::on_pushButton_lsScan_clicked()
         for(int e=0; e<7; e++){ orbele[e] = orbits[k][e]; row.el[e] = orbits[k][e]; }
         if(orbit::elementsValid(orbele[0], orbele[1])){
             row.residuum = MainWindow::evaluateOrbit();
+            if(abortt==1){               // Stop during the solve: this orbit is incomplete
+                abortt = 0;
+                break;
+            }
             std::vector<double> lam, fa, fb;
             if(error==0 && std::isfinite(row.residuum) && lineScanSpectra(lam, fa, fb, true)){
                 row.m = linewidth::measure(lam, fa, fb, linesA, linesB, prm);

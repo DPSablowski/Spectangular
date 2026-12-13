@@ -223,6 +223,7 @@ private:
     void updateFitTarget();
     void updateRunInfo();
     bool optimiseLM(std::ofstream &LogFile, std::ofstream &soptd);
+    bool optimiseFluxRatiosLM(const QVector<double> &fr0, double step, std::ofstream &LogFile);
     void writeSolution(const arma::vec &res, const QString &fA, const QString &fB, const QString &fT,
                        const QString &fDiff, const QString &fErr, const QString &fCompl);
     void solveOnce();

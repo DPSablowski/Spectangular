@@ -265,6 +265,13 @@ public:
     QCheckBox *checkBox_29;
     QCheckBox *checkBox_30;
     QSpacerItem *sp_51;
+    QHBoxLayout *hAlpha;
+    QLabel *labelAlpha;
+    QCheckBox *checkBox_alphaA;
+    QDoubleSpinBox *doubleSpinBox_alphaA;
+    QCheckBox *checkBox_alphaB;
+    QDoubleSpinBox *doubleSpinBox_alphaB;
+    QSpacerItem *sp_alpha;
     QGroupBox *grpLineScan;
     QGridLayout *grdLineScan;
     QLabel *lbl_ls1;
@@ -1580,6 +1587,53 @@ public:
 
         grdFlux->addItem(sp_51, 0, 4, 1, 1);
 
+        hAlpha = new QHBoxLayout();
+        hAlpha->setSpacing(6);
+        hAlpha->setObjectName(QString::fromUtf8("hAlpha"));
+        labelAlpha = new QLabel(grpFlux);
+        labelAlpha->setObjectName(QString::fromUtf8("labelAlpha"));
+
+        hAlpha->addWidget(labelAlpha);
+
+        checkBox_alphaA = new QCheckBox(grpFlux);
+        checkBox_alphaA->setObjectName(QString::fromUtf8("checkBox_alphaA"));
+        checkBox_alphaA->setChecked(false);
+
+        hAlpha->addWidget(checkBox_alphaA);
+
+        doubleSpinBox_alphaA = new QDoubleSpinBox(grpFlux);
+        doubleSpinBox_alphaA->setObjectName(QString::fromUtf8("doubleSpinBox_alphaA"));
+        doubleSpinBox_alphaA->setDecimals(7);
+        doubleSpinBox_alphaA->setMinimum(-0.500000000000000);
+        doubleSpinBox_alphaA->setMaximum(0.500000000000000);
+        doubleSpinBox_alphaA->setSingleStep(0.001000000000000);
+        doubleSpinBox_alphaA->setValue(0.000000000000000);
+
+        hAlpha->addWidget(doubleSpinBox_alphaA);
+
+        checkBox_alphaB = new QCheckBox(grpFlux);
+        checkBox_alphaB->setObjectName(QString::fromUtf8("checkBox_alphaB"));
+        checkBox_alphaB->setChecked(false);
+
+        hAlpha->addWidget(checkBox_alphaB);
+
+        doubleSpinBox_alphaB = new QDoubleSpinBox(grpFlux);
+        doubleSpinBox_alphaB->setObjectName(QString::fromUtf8("doubleSpinBox_alphaB"));
+        doubleSpinBox_alphaB->setDecimals(7);
+        doubleSpinBox_alphaB->setMinimum(-0.500000000000000);
+        doubleSpinBox_alphaB->setMaximum(0.500000000000000);
+        doubleSpinBox_alphaB->setSingleStep(0.001000000000000);
+        doubleSpinBox_alphaB->setValue(0.000000000000000);
+
+        hAlpha->addWidget(doubleSpinBox_alphaB);
+
+        sp_alpha = new QSpacerItem(0, 0, QSizePolicy::Expanding, QSizePolicy::Minimum);
+
+        hAlpha->addItem(sp_alpha);
+
+
+        grdFlux->addLayout(hAlpha, 1, 0, 1, 5);
+
 
         tabOpt_v->addWidget(grpFlux);
 
@@ -2647,7 +2701,7 @@ public:
         comboBox_method->setItemText(1, QCoreApplication::translate("MainWindow", "Levenberg-Marquardt", nullptr));
 
 #if QT_CONFIG(tooltip)
-        comboBox_method->setToolTip(QCoreApplication::translate("MainWindow", "Nelder-Mead: simplex search, robust from far away, slow near the minimum. Levenberg-Marquardt: uses the derivatives of the residuals (variable projection), converges in few iterations near the minimum; local method, needs a reasonable start. Only for residuum \"Mean\".", nullptr));
+        comboBox_method->setToolTip(QCoreApplication::translate("MainWindow", "Nelder-Mead: simplex search, robust from far away, slow near the minimum. Levenberg-Marquardt: uses the derivatives of the residuals (variable projection), converges in few iterations near the minimum; local method, needs a reasonable start. Only for residuum \"Mean\". Used for RVs, orbit and \"Optimise flux ratios\" (there with the criterion Residuum).", nullptr));
 #endif // QT_CONFIG(tooltip)
         lbl_46->setText(QCoreApplication::translate("MainWindow", "Start", nullptr));
         checkBox_9->setText(QCoreApplication::translate("MainWindow", "New", nullptr));
@@ -2657,7 +2711,7 @@ public:
         grpStop->setTitle(QCoreApplication::translate("MainWindow", "Stop and restarts", nullptr));
         checkBox_23->setText(QCoreApplication::translate("MainWindow", "Auto Stop when \316\224\317\207\302\262 <", nullptr));
 #if QT_CONFIG(tooltip)
-        doubleSpinBox_17->setToolTip(QCoreApplication::translate("MainWindow", "Auto Stop: the optimisation has converged when the best chi^2 improved by less than this value within the window. With Reinitiate also the criterion between two restarts.", nullptr));
+        doubleSpinBox_17->setToolTip(QCoreApplication::translate("MainWindow", "Auto Stop: the optimisation has converged when the best chi^2 improved by less than this value within the window. With Reinitiate also the criterion between two restarts. Levenberg-Marquardt: also stops when the gain predicted for the full step or the mean gain per accepted step over the last 5 steps is below this value (unticked: 0.002 on the predicted gain).", nullptr));
 #endif // QT_CONFIG(tooltip)
         lbl_48->setText(QCoreApplication::translate("MainWindow", "over", nullptr));
 #if QT_CONFIG(tooltip)
@@ -2683,6 +2737,24 @@ public:
         lbl_50->setText(QCoreApplication::translate("MainWindow", "criterion", nullptr));
         checkBox_29->setText(QCoreApplication::translate("MainWindow", "Residuum", nullptr));
         checkBox_30->setText(QCoreApplication::translate("MainWindow", "slope m", nullptr));
+#if QT_CONFIG(tooltip)
+        labelAlpha->setToolTip(QCoreApplication::translate("MainWindow", "Strength of the lines of this component in spectrum j: s_j = 1 + alpha (c_j - mean c), c_j = -cos(2 (nu_j + omega)), i.e. a variation with half the orbital period, strongest at the conjunctions (tidal deformation, gravity darkening, line overlap). The mean over the spectra is 1, so the component spectrum is the mean one. It multiplies the flux-ratio weights of the spectra. Start value; with the box ticked alpha is fitted together with the free orbital elements (Levenberg-Marquardt, orbit mode; lock all elements to fit only the amplitudes). 0: constant strengths.", nullptr));
+#endif // QT_CONFIG(tooltip)
+        labelAlpha->setText(QCoreApplication::translate("MainWindow", "Line strength varying with 2\317\206 (amplitude):", nullptr));
+#if QT_CONFIG(tooltip)
+        checkBox_alphaA->setToolTip(QCoreApplication::translate("MainWindow", "Fit this amplitude together with the free orbital elements (Levenberg-Marquardt, orbit mode; to fit only the amplitudes lock all elements). Unticked: kept at the value on the right. Do not combine with \"Optimise flux ratios\" (both change the strengths per spectrum).", nullptr));
+#endif // QT_CONFIG(tooltip)
+        checkBox_alphaA->setText(QCoreApplication::translate("MainWindow", "free \316\261_A", nullptr));
+#if QT_CONFIG(tooltip)
+        doubleSpinBox_alphaA->setToolTip(QCoreApplication::translate("MainWindow", "Strength of the lines of this component in spectrum j: s_j = 1 + alpha (c_j - mean c), c_j = -cos(2 (nu_j + omega)), i.e. a variation with half the orbital period, strongest at the conjunctions (tidal deformation, gravity darkening, line overlap). The mean over the spectra is 1, so the component spectrum is the mean one. It multiplies the flux-ratio weights of the spectra. Start value; with the box ticked alpha is fitted together with the free orbital elements (Levenberg-Marquardt, orbit mode; lock all elements to fit only the amplitudes). 0: constant strengths.", nullptr));
+#endif // QT_CONFIG(tooltip)
+#if QT_CONFIG(tooltip)
+        checkBox_alphaB->setToolTip(QCoreApplication::translate("MainWindow", "Fit this amplitude together with the free orbital elements (Levenberg-Marquardt, orbit mode; to fit only the amplitudes lock all elements). Unticked: kept at the value on the right. Do not combine with \"Optimise flux ratios\" (both change the strengths per spectrum).", nullptr));
+#endif // QT_CONFIG(tooltip)
+        checkBox_alphaB->setText(QCoreApplication::translate("MainWindow", "free \316\261_B", nullptr));
+#if QT_CONFIG(tooltip)
+        doubleSpinBox_alphaB->setToolTip(QCoreApplication::translate("MainWindow", "Strength of the lines of this component in spectrum j: s_j = 1 + alpha (c_j - mean c), c_j = -cos(2 (nu_j + omega)), i.e. a variation with half the orbital period, strongest at the conjunctions (tidal deformation, gravity darkening, line overlap). The mean over the spectra is 1, so the component spectrum is the mean one. It multiplies the flux-ratio weights of the spectra. Start value; with the box ticked alpha is fitted together with the free orbital elements (Levenberg-Marquardt, orbit mode; lock all elements to fit only the amplitudes). 0: constant strengths.", nullptr));
+#endif // QT_CONFIG(tooltip)
         grpLineScan->setTitle(QCoreApplication::translate("MainWindow", "Line width scan (orbit grid)", nullptr));
         lbl_ls1->setText(QCoreApplication::translate("MainWindow", "Orbit grid file", nullptr));
 #if QT_CONFIG(tooltip)

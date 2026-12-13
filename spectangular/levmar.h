@@ -31,6 +31,10 @@ struct Options {
     double tolS = 0.0;          // stop when the model predicts a remaining decrease of S
                                 // (Newton decrement g^T H^-1 g) below this
     double relTolS = 1e-12;     // ... or an accepted step decreases S by less than relTolS * S
+    // ... or S decreased by less than tolS per step (mean over the last gainWindow accepted steps, 0: off). The
+    // Newton decrement alone can stay above tolS for a long time along a weakly determined
+    // direction (small damped steps, the model predicts a distant minimum).
+    int gainWindow = 5;
     double tolX = 1e-3;         // ... or when every |dx_i| < tolX * h_i
     double lambda0 = 1e-3;      // initial damping relative to diag(J^T J)
     int maxRejects = 20;        // consecutive rejected steps before giving up

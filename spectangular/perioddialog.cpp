@@ -4,6 +4,7 @@
 #include "qcustomplot.h"
 
 #include <QCheckBox>
+#include <QDir>
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QFile>
@@ -64,7 +65,7 @@ PeriodDialog::PeriodDialog(QWidget *parent) : QDialog(parent)
                         "of the current solution (Output tab)");
     eStat = new QLineEdit(gD);
     eStat->setObjectName("lineEdit_stat");
-    eStat->setToolTip("File with the values per spectrum (name in the Output tab for the selected source)");
+    eStat->setToolTip("File with the values per spectrum (preset with the name of the Output tab for the selected source; another file can be entered, relative to the work folder or absolute)");
     eTimes = new QLineEdit(gD);
     eTimes->setObjectName("lineEdit_times");
     eTimes->setToolTip("Times of the spectra (one per line), used if the file has no times");
@@ -99,6 +100,12 @@ PeriodDialog::PeriodDialog(QWidget *parent) : QDialog(parent)
     g->addLayout(ro, 2, 2, 1, 2);
     top->addWidget(gD);
     connect(cSource, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) { sourceChanged(); });
+    connect(eStat, &QLineEdit::editingFinished, this, [this]() {   // another file: list its quantities
+        QString keep = cColumn->currentText(), err;
+        if (!loadData(err)) series.clear();
+        fillValues(keep);
+        labelResult->setText(err);
+    });
     connect(bAnalyse, &QPushButton::clicked, this, [this]() { emit analyseRequested(); });
 
     auto *gF = new QGroupBox("Frequencies [1 / time unit of the times, e.g. c/d]", this);
@@ -181,6 +188,13 @@ void PeriodDialog::setMainData(const MainData &d)
     sourceChanged();
 }
 
+// the file shown in the field "File" (it can be changed there); empty: the name of the Output tab
+QString PeriodDialog::file() const
+{
+    const QString f = eStat->text().trimmed();
+    return f.isEmpty() ? activeFile() : f;
+}
+
 QString PeriodDialog::activeFile() const
 {
     switch (cSource->currentIndex()) {
@@ -224,7 +238,7 @@ bool PeriodDialog::readRows(const QString &file, QStringList &head, std::vector<
 {
     head.clear();
     rows.clear();
-    QFile q(md.work + "/" + file);
+    QFile q(QDir::isAbsolutePath(file) ? file : md.work + "/" + file);
     if (file.trimmed().isEmpty() || !q.open(QIODevice::ReadOnly | QIODevice::Text)) {
         err = cSource->currentIndex() == 0
               ? "cannot read the residual statistics " + q.fileName() + " (Spectra tab, \"Statistics\")."
@@ -283,7 +297,7 @@ bool PeriodDialog::loadStatistics(QString &err)
 {
     QStringList head;
     std::vector<QStringList> rows;
-    if (!readRows(md.statFile, head, rows, err)) return false;
+    if (!readRows(file(), head, rows, err)) return false;
     int timeCol = -1;
     for (int c = 0; c < head.size(); ++c)
         if (head[c] == "time" && c != 1) timeCol = c;
@@ -297,9 +311,9 @@ bool PeriodDialog::loadStatistics(QString &err)
         for (const QString &x : p) {
             bool ok = false;
             v.push_back(x.toDouble(&ok));
-            if (!ok) { err = "line \"" + p.join(' ') + "\" of " + md.statFile + " is not numeric."; return false; }
+            if (!ok) { err = "line \"" + p.join(' ') + "\" of " + file() + " is not numeric."; return false; }
         }
-        if (v.size() < 6) { err = "line \"" + p.join(' ') + "\" of " + md.statFile + " has fewer than 6 columns."; return false; }
+        if (v.size() < 6) { err = "line \"" + p.join(' ') + "\" of " + file() + " has fewer than 6 columns."; return false; }
         const int sp = int(std::lround(v[0]));
         const double tt = timeCol >= 0 && size_t(timeCol) < v.size() ? v[size_t(timeCol)] : (xIsTime ? v[1] : 0.0);
         for (Series *s : {&m, &r, &d}) { s->spec.push_back(sp); s->t.push_back(tt); }
@@ -319,12 +333,12 @@ bool PeriodDialog::loadFit(QString &err)
 {
     QStringList head;
     std::vector<QStringList> rows;
-    if (!readRows(md.fitFile, head, rows, err)) return false;
+    if (!readRows(file(), head, rows, err)) return false;
     struct Col { const char *key, *name; };
     const Col cols[] = {{"dRV_A", "RV O-C of A [km/s]"}, {"S_A", "Strength of the lines of A"},
                         {"dRV_B", "RV O-C of B [km/s]"}, {"S_B", "Strength of the lines of B"}};
     const int tc = head.indexOf("time");
-    if (head.isEmpty() || tc < 0) { err = md.fitFile + ": no header line \"# spectrum time ...\"."; return false; }
+    if (head.isEmpty() || tc < 0) { err = file() + ": no header line \"# spectrum time ...\"."; return false; }
     std::vector<Series> ss;
     for (const Col &c : cols) {
         const int k = head.indexOf(c.key);
@@ -344,7 +358,7 @@ bool PeriodDialog::loadFit(QString &err)
         }
         ss.push_back(s);
     }
-    if (ss.empty() || ss[0].v.size() < 4) { err = md.fitFile + ": fewer than 4 spectra with a fit."; return false; }
+    if (ss.empty() || ss[0].v.size() < 4) { err = file() + ": fewer than 4 spectra with a fit."; return false; }
     bool noTimes = true;
     for (double tt : ss[0].t) if (tt != 0.0) noTimes = false;
     if (noTimes && !timesFromFile(ss, err)) return false;
@@ -357,10 +371,10 @@ bool PeriodDialog::loadLines(QString &err)
 {
     QStringList head;
     std::vector<QStringList> rows;
-    if (!readRows(md.lineStatFile, head, rows, err)) return false;
+    if (!readRows(file(), head, rows, err)) return false;
     const int ti = head.indexOf("time"), li = head.indexOf("line"), mi = head.indexOf("mean"),
               ri = head.indexOf("rms"), ei = head.indexOf("EW");
-    if (ti < 0 || li < 0 || mi < 0 || ri < 0 || ei < 0) { err = md.lineStatFile + ": unexpected header."; return false; }
+    if (ti < 0 || li < 0 || mi < 0 || ri < 0 || ei < 0) { err = file() + ": unexpected header."; return false; }
     QStringList labels;
     std::vector<Series> ss;       // per label: mean, rms, EW
     for (const QStringList &p : rows) {
@@ -394,7 +408,7 @@ bool PeriodDialog::loadLines(QString &err)
     if (noTimes && !timesFromFile(ss, err)) return false;
     // lines with fewer than 4 spectra cannot be analysed
     for (const Series &s : ss) if (s.v.size() >= 4) series.push_back(s);
-    if (series.empty()) { err = md.lineStatFile + ": no line with at least 4 spectra."; return false; }
+    if (series.empty()) { err = file() + ": no line with at least 4 spectra."; return false; }
     return true;
 }
 
@@ -570,7 +584,7 @@ void PeriodDialog::showPhase(int r)
 void PeriodDialog::on_pushButton_write_clicked()
 {
     if (pg.freq.empty()) return;
-    QString base = QFileInfo(activeFile().trimmed()).completeBaseName();
+    QString base = QFileInfo(file()).completeBaseName();
     if (base.isEmpty()) base = "diffstatistic";
     if (cSource->currentIndex() == 2) base += "_" + cColumn->currentText().replace(QRegularExpression("[^A-Za-z0-9]+"), "_");
     const QString name = base + "_periodogram.dat";

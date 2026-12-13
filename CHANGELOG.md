@@ -4,6 +4,35 @@ All notable changes to Spectangular. Identifiers such as **K1**, **H5** or **M3*
 refer to the bug report of 27 October 2026 (K = critical, H = high, M = medium,
 N = low). The commit is given in parentheses.
 
+## [Unreleased]
+
+- **Line strengths varying with twice the orbital phase** (Optimisation tab, group "Flux ratios",
+  "Line strength varying with 2φ"). Strength of component A and B in spectrum j is multiplied by
+  s_j = 1 + α (c_j − mean c), c_j = −cos(2(ν_j + ω)) (maximal at the conjunctions, mean 1).
+  α_A and α_B are start values and, with the boxes ticked, fitted by Levenberg-Marquardt
+  together with the free orbital elements (orbit mode). For tidally deformed stars the
+  disentangled spectra otherwise leave a mean O−M curve with half the orbital period.
+  The amplitudes are written to the Messages and the log of the optimisation.
+- **Optimise flux ratios with Levenberg-Marquardt**: follows the "Method" of the Optimisation tab;
+  parameters ln F_A/F_B per spectrum, residual vector, Auto Stop and simplex files as for the
+  orbit; needs the criterion "Residuum" (Error 58). Batch option `--fluxratios`.
+- **Levenberg-Marquardt and "Auto Stop"**: with Auto Stop ticked (Optimisation tab) the Δχ²
+  field now also sets the end of a Levenberg-Marquardt run: it stops when the gain predicted by
+  the model, or the mean gain per accepted step over the last 5 steps, is below Δχ². Earlier
+  versions used 0.002 on the predicted gain only, which follows weakly determined directions
+  for many iterations. Without Auto Stop the old value is kept.
+- **Period analysis**: the file in the field "File" is used (series from another folder, a name
+  typed into the field); leaving the field reloads the series. (22f7eb2)
+- **Analysis of the solution** refuses a solution that is zero everywhere (after "Read data"
+  without Solve), Error 54, instead of giving strengths of the order of −10^6. (5c5e0c3)
+- **Line width scan**: "Stop" now works during the scan (it did nothing); it ends the scan
+  after the orbit being computed and restores the solution. Errors 55 and 56 are listed in the
+  manual.
+- **Repository**: generated files (Qt 6 `ui_*.h`, in-source Qt 6 build, Qt Creator files) removed,
+  `.gitignore` extended. (a20b67d)
+- **Converter** `tools/tab2spectangular.py`: FITS binary tables (e.g. PEPSI), time from the header,
+  groups of a common wavelength range (`--groups`, `--common`, `--by-object`).
+
 ## [2.0] – 2026-11, branch `korrekturen`, based on 1.11 (commit 0485d66)
 
 ### Attention: results change
@@ -57,6 +86,7 @@ therefore not directly comparable.
 ### Added
 
 - **All plots with a box:** the plots of the period analysis and of Find Lines also have the second axes visible without tick labels and ticks, like the spectrum plot; ticks of the unused second axes are off in all plots.
+- **Period analysis: the field "File" is used.** The file entered in the field is read (relative to the work folder or absolute) when pressing Compute; before, only the name of the Output tab was used and an entry was ignored. Leaving the field lists the quantities of the new file.
 - **Line width scan** (Optimisation tab, group "Line width scan"). Stage 1 of the line width of a
   component as a criterion for the amplitudes: "Find Lines" opens a window with the spectrum of component A and then B (selectable; lines are defined for both components one after the other; from the component files of the Output tab, the normalised ones if present, otherwise from the current solution) and the absorption lines found (depth against a percentile
   continuum, thresholds and window adjustable); lines are removed or added by a click in the plot,

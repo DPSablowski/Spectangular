@@ -2006,6 +2006,7 @@
                    </item>
                   </layout>
                  </item>
+                 
                  <item>
                   <layout class="QHBoxLayout" name="hFixedRV">
                    <property name="spacing">
@@ -2078,7 +2079,7 @@
                     </size>
                    </property>
                    <property name="toolTip">
-                    <string>Nelder-Mead: simplex search, robust from far away, slow near the minimum. Levenberg-Marquardt: uses the derivatives of the residuals (variable projection), converges in few iterations near the minimum; local method, needs a reasonable start. Only for residuum &quot;Mean&quot;.</string>
+                    <string>Nelder-Mead: simplex search, robust from far away, slow near the minimum. Levenberg-Marquardt: uses the derivatives of the residuals (variable projection), converges in few iterations near the minimum; local method, needs a reasonable start. Only for residuum &quot;Mean&quot;. Used for RVs, orbit and &quot;Optimise flux ratios&quot; (there with the criterion Residuum).</string>
                    </property>
                    <property name="sizeAdjustPolicy">
                     <enum>QComboBox::SizeAdjustPolicy::AdjustToContents</enum>
@@ -2183,7 +2184,7 @@
                     </size>
                    </property>
                    <property name="toolTip">
-                    <string>Auto Stop: the optimisation has converged when the best chi^2 improved by less than this value within the window. With Reinitiate also the criterion between two restarts.</string>
+                    <string>Auto Stop: the optimisation has converged when the best chi^2 improved by less than this value within the window. With Reinitiate also the criterion between two restarts. Levenberg-Marquardt: also stops when the gain predicted for the full step or the mean gain per accepted step over the last 5 steps is below this value (unticked: 0.002 on the predicted gain).</string>
                    </property>
                    <property name="decimals">
                     <number>3</number>
@@ -2393,6 +2394,106 @@
                     </size>
                    </property>
                   </spacer>
+                 </item>
+                 <item row="1" column="0" colspan="5">
+                  <layout class="QHBoxLayout" name="hAlpha">
+                   <property name="spacing">
+                    <number>6</number>
+                   </property>
+                   <item>
+                    <widget class="QLabel" name="labelAlpha">
+                     <property name="toolTip">
+                      <string>Strength of the lines of this component in spectrum j: s_j = 1 + alpha (c_j - mean c), c_j = -cos(2 (nu_j + omega)), i.e. a variation with half the orbital period, strongest at the conjunctions (tidal deformation, gravity darkening, line overlap). The mean over the spectra is 1, so the component spectrum is the mean one. It multiplies the flux-ratio weights of the spectra. Start value; with the box ticked alpha is fitted together with the free orbital elements (Levenberg-Marquardt, orbit mode; lock all elements to fit only the amplitudes). 0: constant strengths.</string>
+                     </property>
+                     <property name="text">
+                      <string>Line strength varying with 2&#966; (amplitude):</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item>
+                    <widget class="QCheckBox" name="checkBox_alphaA">
+                     <property name="toolTip">
+                      <string>Fit this amplitude together with the free orbital elements (Levenberg-Marquardt, orbit mode; to fit only the amplitudes lock all elements). Unticked: kept at the value on the right. Do not combine with &quot;Optimise flux ratios&quot; (both change the strengths per spectrum).</string>
+                     </property>
+                     <property name="text">
+                      <string>free α_A</string>
+                     </property>
+                     <property name="checked">
+                      <bool>false</bool>
+                     </property>
+                    </widget>
+                   </item>
+                   <item>
+                    <widget class="QDoubleSpinBox" name="doubleSpinBox_alphaA">
+                     <property name="toolTip">
+                      <string>Strength of the lines of this component in spectrum j: s_j = 1 + alpha (c_j - mean c), c_j = -cos(2 (nu_j + omega)), i.e. a variation with half the orbital period, strongest at the conjunctions (tidal deformation, gravity darkening, line overlap). The mean over the spectra is 1, so the component spectrum is the mean one. It multiplies the flux-ratio weights of the spectra. Start value; with the box ticked alpha is fitted together with the free orbital elements (Levenberg-Marquardt, orbit mode; lock all elements to fit only the amplitudes). 0: constant strengths.</string>
+                     </property>
+                     <property name="decimals">
+                      <number>7</number>
+                     </property>
+                     <property name="minimum">
+                      <double>-0.5</double>
+                     </property>
+                     <property name="maximum">
+                      <double>0.5</double>
+                     </property>
+                     <property name="singleStep">
+                      <double>0.001</double>
+                     </property>
+                     <property name="value">
+                      <double>0.0</double>
+                     </property>
+                    </widget>
+                   </item>
+                   <item>
+                    <widget class="QCheckBox" name="checkBox_alphaB">
+                     <property name="toolTip">
+                      <string>Fit this amplitude together with the free orbital elements (Levenberg-Marquardt, orbit mode; to fit only the amplitudes lock all elements). Unticked: kept at the value on the right. Do not combine with &quot;Optimise flux ratios&quot; (both change the strengths per spectrum).</string>
+                     </property>
+                     <property name="text">
+                      <string>free α_B</string>
+                     </property>
+                     <property name="checked">
+                      <bool>false</bool>
+                     </property>
+                    </widget>
+                   </item>
+                   <item>
+                    <widget class="QDoubleSpinBox" name="doubleSpinBox_alphaB">
+                     <property name="toolTip">
+                      <string>Strength of the lines of this component in spectrum j: s_j = 1 + alpha (c_j - mean c), c_j = -cos(2 (nu_j + omega)), i.e. a variation with half the orbital period, strongest at the conjunctions (tidal deformation, gravity darkening, line overlap). The mean over the spectra is 1, so the component spectrum is the mean one. It multiplies the flux-ratio weights of the spectra. Start value; with the box ticked alpha is fitted together with the free orbital elements (Levenberg-Marquardt, orbit mode; lock all elements to fit only the amplitudes). 0: constant strengths.</string>
+                     </property>
+                     <property name="decimals">
+                      <number>7</number>
+                     </property>
+                     <property name="minimum">
+                      <double>-0.5</double>
+                     </property>
+                     <property name="maximum">
+                      <double>0.5</double>
+                     </property>
+                     <property name="singleStep">
+                      <double>0.001</double>
+                     </property>
+                     <property name="value">
+                      <double>0.0</double>
+                     </property>
+                    </widget>
+                   </item>
+                   <item>
+                    <spacer name="sp_alpha">
+                     <property name="orientation">
+                      <enum>Qt::Orientation::Horizontal</enum>
+                     </property>
+                     <property name="sizeHint" stdset="0">
+                      <size>
+                       <width>0</width>
+                       <height>0</height>
+                      </size>
+                     </property>
+                    </spacer>
+                   </item>
+                  </layout>
                  </item>
                 </layout>
                </widget>

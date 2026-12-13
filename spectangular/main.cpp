@@ -9,6 +9,7 @@
 extern int runow;
 extern int batchOverwrite;
 extern int batchThreads;
+extern int batchFlux;
 
 // Usage:
 //   Spectangular                          GUI
@@ -35,6 +36,9 @@ int main(int argc, char *argv[])
         else if(std::strcmp(argv[i], "--overwrite")==0){
             batchOverwrite = 1;   // overwrite existing start files without asking
         }
+        else if(std::strcmp(argv[i], "--fluxratios")==0){
+            batchFlux = 1;        // "Optimise flux ratios" instead of the RV/orbit optimisation
+        }
         else if(std::strcmp(argv[i], "--threads")==0 && i+1<argc){
             batchThreads = std::atoi(argv[++i]);
             if(batchThreads<1){
@@ -43,7 +47,7 @@ int main(int argc, char *argv[])
             }
         }
         else if(std::strcmp(argv[i], "--help")==0){
-            std::cout<<"Spectangular [--batch [config]] [--overwrite] [--threads N]"<<std::endl;
+            std::cout<<"Spectangular [--batch [config]] [--fluxratios] [--overwrite] [--threads N]"<<std::endl;
             return 0;
         }
     }

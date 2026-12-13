@@ -66,6 +66,12 @@ the program folder, and the installation folder.
 Open `spectangular/Spectangular.pro` in Qt Creator as before. Development is based on
 Qt Creator 4.12.2 and Qt 5.15.
 
+Build products (`ui_*.h`, `moc_*`, `qrc_*`, objects, `Makefile`, the program, `build/`, Qt
+Creator files) are not part of the repository (see `.gitignore`). After updating from an older
+state delete such files in the source folder, otherwise `make` may use old objects (or Qt 6
+headers) instead of building anew: `git clean -xdn` lists them, `git clean -xdf` removes them
+(it also removes untracked files of yours, so look at the list first).
+
 ## main window
 
 - **Top row – the workflow:** 1 Read data › 2 Solve › 3 Optimise › 4 Error estimation, Stop,
@@ -78,7 +84,8 @@ Qt Creator 4.12.2 and Qt 5.15.
   - *Model*: interpolation, solver and cores, residuum (criterion, edges, wavelength range).
   - *Optimisation*: free orbital elements (ticked = free) or fixed RVs (spectrum numbers),
     method, start (New / Continue / initial file), maximum iterations, Auto Stop,
-    Reinitiate, error estimation (curvature or Monte Carlo), flux ratios, line width scan.
+    Reinitiate, error estimation (curvature or Monte Carlo), flux ratios with the amplitudes of
+    line strengths varying with 2φ (see below), line width scan.
   - *Output*: common file name, result files, optimisation files.
 - **Right – results in two tabs:** Spectra (components and static lines, the y range
   ignores the outermost pixels, which are determined by single spectra and can be outliers;
@@ -133,7 +140,8 @@ Spectangular --batch SB2_conf      # loads SB2_conf.sps, runs the optimisation, 
 Without a name the configuration is asked for on the console. The exit code is 1 on errors.
 The folder of the configuration file is used as work path (in the GUI as well: File → Open
 Configuration), so keep the configuration next to the data.
-Further options: `--overwrite` (overwrite existing start files), `--threads N` (number of cores, default 2).
+Further options: `--overwrite` (overwrite existing start files), `--threads N` (number of cores, default 2),
+`--fluxratios` (run "Optimise flux ratios" instead of the RV/orbit optimisation).
 
 ## weighting by S/N
 
@@ -155,8 +163,25 @@ S/N = auto it is estimated from the residuum (residuum^2 / degrees of freedom).
   restarts continue as long as a run improves on its start point, and the optimisation ends
   with the first run that converges without improvement.
 - Without Auto Stop the maximum number of iterations applies to all restarts together.
-- Levenberg-Marquardt has its own convergence rule; with Reinitiate it restarts from its best
-  point until a run gains less than 0.002 in chi^2.
+- Levenberg-Marquardt does not use the window. With Auto Stop a run ends when the gain
+  predicted for the full step, or the mean gain per accepted step over the last five steps, is
+  below "Stop at Δχ²"; without Auto Stop it ends at a predicted gain of 0.002 in chi^2 (earlier
+  versions). With Reinitiate it restarts from its best point until a run gains less than the same
+  value.
+
+## Line strengths that vary with the orbital phase
+
+In close binaries the lines of a component change their strength with twice the orbital
+frequency (tides, gravity darkening, overlap at conjunction). The mean of observation − model
+per spectrum then shows a curve with half the orbital period. Optimisation tab, group "Flux
+ratios", "Line strength varying with 2φ": the strength of component X in spectrum j is multiplied by
+s = 1 + α_X (c_j − mean c), c_j = −cos(2(ν_j + ω)) (maximal at the conjunctions, average 1).
+α_A and α_B are start values (0: constant strengths); ticked "free", they are fitted by
+Levenberg-Marquardt together with the free orbital elements (orbit mode only; with Nelder-Mead and
+in the RV mode the start values are used unchanged; to fit only the amplitudes lock all elements).
+The strengths multiply the flux-ratio weights: a flux ratio coupled to the orbit. Do not combine
+them with "Optimise flux ratios" (free ratio per spectrum). Error 57: a strength would become negative.
+The amplitudes are the average line, not a physical model; check them by splitting the data.
 
 ## Excluded wavelength ranges (telluric bands)
 
@@ -349,7 +374,9 @@ methods agree within 0.02 σ.
 ## flux ratio
 
 "Flux ratio F_A/F_B" (Data tab) is the ratio at the reference wavelength λ_ref; per
-spectrum it can be set in the Editor (`edit.dat`) or optimised ("Optimise flux ratios").
+spectrum it can be set in the Editor (`edit.dat`) or optimised ("Optimise flux ratios", with
+Nelder-Mead or, as chosen under "Method", Levenberg-Marquardt; Levenberg-Marquardt needs the
+criterion "Residuum", Error 58).
 "λ dependence" makes it depend on wavelength: F_A/F_B = k_j s(λ) with s from two Planck
 functions (T_A, T_B) or from a table (λ [Å], ratio). Needed over wide wavelength ranges with
 eclipse spectra; without eclipses it changes only the continua of the components, which the

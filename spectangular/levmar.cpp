@@ -64,6 +64,7 @@ Result minimize(const arma::vec &x0, const ResidualFn &f, const Options &opt,
     }
     res.ok = true;
     double S = arma::dot(r, r);
+    std::vector<double> sHist{S};      // S after every accepted step (gain window)
     double lambda = -1.0, nu = 2.0;
     arma::mat J, Jold, T(n, n, arma::fill::zeros);
     arma::vec xold, rold;
@@ -186,7 +187,15 @@ Result minimize(const arma::vec &x0, const ResidualFn &f, const Options &opt,
                 log << "LM it " << res.iterations << ": S = " << S << ", dS = " << dS
                     << ", lambda = " << lambda << "\n";
                 if (progress) progress(res.iterations, x, S);
+                sHist.push_back(S);
                 if (dS < opt.relTolS * S || smallStep) {
+                    res.converged = true;
+                    stop = true;
+                }
+                else if (opt.gainWindow > 0 && sHist.size() > size_t(opt.gainWindow)
+                         && (sHist[sHist.size() - 1 - size_t(opt.gainWindow)] - S) / opt.gainWindow < opt.tolS) {
+                    log << "LM converged: S decreased by less than " << opt.tolS << " per step (mean over the last "
+                        << opt.gainWindow << " steps)\n";
                     res.converged = true;
                     stop = true;
                 }
