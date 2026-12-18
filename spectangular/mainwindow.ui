@@ -1504,9 +1504,48 @@
                </widget>
               </item>
               <item>
+               <widget class="QGroupBox" name="grpSolRanges">
+                <property name="title">
+                 <string>Solution (equation system)</string>
+                </property>
+                <layout class="QGridLayout" name="grdSolRanges">
+                 <item row="0" column="0">
+                  <widget class="QCheckBox" name="checkBox_mask">
+                   <property name="toolTip">
+                    <string>Leave wavelength ranges out of the equation system (and therefore also out of the residuum), e.g. telluric bands or lines the model cannot describe: file in the work folder, per line from and to in Å and optionally the frame: obs (frame of the input spectra, default), A or B (rest frame of the component: the range moves with its RV, only the line of that star is left out). Then a name. In the frames A and B pixels partly inside get the weight of the part outside. If telluric_mask.dat does not exist, it is created with the strongest telluric bands and the strong chromospheric lines (Balmer, Ca II H&amp;K, Mg b, Na D, Ca II IR triplet) and can then be edited.</string>
+                   </property>
+                   <property name="text">
+                    <string>Exclude ranges in</string>
+                   </property>
+                  </widget>
+                 </item>
+                 <item row="0" column="1">
+                  <widget class="QLineEdit" name="lineEdit_mask">
+                   <property name="toolTip">
+                    <string>File of the ranges left out of the solution: from to [Å] [obs|A|B] [name]; '#' comments. Default telluric_mask.dat: created with the strongest telluric bands and strong chromospheric lines if missing.</string>
+                   </property>
+                   <property name="text">
+                    <string>telluric_mask.dat</string>
+                   </property>
+                  </widget>
+                 </item>
+                 <item row="1" column="0" colspan="2">
+                  <widget class="QLabel" name="lbl_solranges">
+                   <property name="text">
+                    <string>Frames per range: obs (default), A, B. The static spectrum: Data tab, &quot;Static lines only in&quot;.</string>
+                   </property>
+                   <property name="wordWrap">
+                    <bool>true</bool>
+                   </property>
+                  </widget>
+                 </item>
+                </layout>
+               </widget>
+              </item>
+              <item>
                <widget class="QGroupBox" name="grpResiduum">
                 <property name="title">
-                 <string>Residuum</string>
+                 <string>Residuum (evaluation only; the solution is unchanged)</string>
                 </property>
                 <layout class="QGridLayout" name="grdResiduum">
                  <item row="0" column="0">
@@ -1648,32 +1687,32 @@
                   </layout>
                  </item>
                  <item row="3" column="0">
-                  <widget class="QCheckBox" name="checkBox_mask">
+                  <widget class="QCheckBox" name="checkBox_resrange">
                    <property name="toolTip">
-                    <string>Leave wavelength ranges out of the solution and the residuum, e.g. telluric bands: file in the work folder with from and to in Å (frame of the input spectra), one range per line. If telluric_mask.dat does not exist, it is created with the strongest telluric bands and the strong chromospheric lines (Balmer, Ca II H&amp;K, Mg b, Na D, Ca II IR triplet) and can then be edited.</string>
+                    <string>Leave wavelength ranges out of the residuum only (also the residual statistics, the S/N estimate and the convergence criteria); the solution is unchanged. File in the work folder: per line from and to in Å and optionally the frame: obs (frame of the input spectra, default), A or B (rest frame of the component: the range moves with its RV, e.g. a strong or variable line of one star). Then a name. Pixels partly inside count with the part outside. If residuum_exclude.dat does not exist, it is created with commented examples.</string>
                    </property>
                    <property name="text">
-                    <string>Exclude ranges from</string>
+                    <string>Exclude ranges in</string>
                    </property>
                   </widget>
                  </item>
                  <item row="3" column="1" colspan="3">
-                  <widget class="QLineEdit" name="lineEdit_mask">
+                  <widget class="QLineEdit" name="lineEdit_resrange">
                    <property name="toolTip">
-                    <string>File with the excluded ranges (from, to in Å per line, further text ignored; # comments). Default telluric_mask.dat: created with the strongest telluric bands and strong chromospheric lines if missing.</string>
+                    <string>File of the ranges left out of the residuum: from to [Å] [obs|A|B] [name]; '#' comments.</string>
                    </property>
                    <property name="text">
-                    <string>telluric_mask.dat</string>
+                    <string>residuum_exclude.dat</string>
                    </property>
                   </widget>
                  </item>
                  <item row="4" column="0" colspan="4">
                   <widget class="QCheckBox" name="checkBox_resstatic">
                    <property name="toolTip">
-                    <string>Compute the residuum (and the residual statistics and the S/N estimate) without the pixels in the ranges of the file of the Data tab, &quot;Static lines only in&quot; (observatory frame; shifted by BC in corrected spectra). They stay in the solution. Takes effect with Read data or when ticked.</string>
+                    <string>Compute the residuum (and the residual statistics and the S/N estimate) also without the pixels in the ranges of the file of the Data tab, &quot;Static lines only in&quot; (observatory frame; shifted by BC in corrected spectra). They stay in the solution. Takes effect with Read data or when ticked.</string>
                    </property>
                    <property name="text">
-                    <string>Exclude the ranges of the static lines from the residuum</string>
+                    <string>Also exclude the ranges of the static lines (Data tab) from the residuum</string>
                    </property>
                   </widget>
                  </item>

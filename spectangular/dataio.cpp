@@ -295,6 +295,58 @@ bool readRanges(const std::string &file, std::vector<std::pair<double, double>> 
     return true;
 }
 
+bool readFramedRanges(const std::string &file, std::vector<FramedRange> &ranges, std::string &err)
+{
+    ranges.clear();
+    std::ifstream in(file.c_str());
+    if (!in) {
+        err = "Cannot open " + file + ".";
+        return false;
+    }
+    std::string line;
+    int n = 0;
+    while (std::getline(in, line)) {
+        ++n;
+        const size_t p = line.find_first_not_of(" \t\r");
+        if (p == std::string::npos || line[p] == '#') continue;
+        std::istringstream is(line);
+        double a, b;
+        if (!(is >> a >> b) || !std::isfinite(a) || !std::isfinite(b)) {
+            err = file + ", line " + std::to_string(n) + ": two numbers (from, to in Angstrom) expected.";
+            return false;
+        }
+        if (!(a < b) || a <= 0) {
+            err = file + ", line " + std::to_string(n) + ": range must have 0 < from < to.";
+            return false;
+        }
+        FramedRange r;
+        r.from = a;
+        r.to = b;
+        std::string word;
+        if (is >> word) {
+            if (word == "obs" || word == "A" || word == "B") {
+                r.frame = word == "obs" ? 'O' : word[0];
+                is >> word;
+                if (!is) word.clear();
+            }
+            std::string rest;
+            std::getline(is, rest);
+            r.label = word + rest;
+            while (!r.label.empty() && (r.label.back() == '\r' || r.label.back() == ' ' || r.label.back() == '\t'))
+                r.label.pop_back();
+        }
+        ranges.push_back(r);
+    }
+    return true;
+}
+
+double rangeOverlap(double c, double h, double lo, double hi)
+{
+    if (!(h > 0)) return (c >= lo && c <= hi) ? 1.0 : 0.0;
+    const double a = std::max(c - h, lo), b = std::min(c + h, hi);
+    return b > a ? std::min(1.0, (b - a) / (2.0 * h)) : 0.0;
+}
+
 size_t markRanges(const std::vector<double> &log10Lambda,
                   const std::vector<std::pair<double, double>> &ranges, std::vector<char> &marked)
 {
@@ -319,10 +371,23 @@ size_t markRanges(const std::vector<double> &log10Lambda,
 // (|BC| <= 30 km/s: at most 0.9 A at 8800 A). Chromospheric lines: core half-width (1-3 A)
 // plus the shift for stellar RVs up to +-100 km/s (lambda * 100 / c), since they move with
 // the stars in the frame of the input spectra.
+const char *const kResiduumRanges =
+    "# Wavelength ranges left out of the residuum only (Spectangular, Model tab); the solution\n"
+    "# is unchanged. Per line: from to [A], optionally the frame and a name; '#' comments.\n"
+    "# Frame: obs = frame of the input spectra (default), A or B = rest frame of the component\n"
+    "# (the range moves with the RV of that star; only its line is left out). Pixels partly\n"
+    "# inside count with the part outside. Air wavelengths. Examples (remove the '#'):\n"
+    "# 4857.0  4866.0   A     H beta of A\n"
+    "# 4857.0  4866.0   B     H beta of B\n"
+    "# 5165.0  5186.0   A     Mg b of A\n"
+    "# 5888.5  5897.5   obs   Na D interstellar\n"
+    "# 5886.0  5900.0   B     Na D of B\n";
+
 const char *const kTelluricMask =
     "# Wavelength ranges excluded from the solution and the residuum (Spectangular).\n"
-    "# Per line: from to [A], further text is ignored; '#' starts a comment line.\n"
-    "# Air wavelengths, frame of the input spectra.\n"
+    "# Per line: from to [A], optionally the frame (obs: frame of the input spectra, default;\n"
+    "# A or B: rest frame of the component, moves with its RV), then a name; '#' comments.\n"
+    "# Air wavelengths.\n"
     "#\n"
     "# Strongest telluric bands, widened by about 1 A for barycentrically corrected spectra\n"
     "# (|BC| <= 30 km/s). Weaker H2O bands, if needed: 5880-5990 and 6470-6600 A.\n"

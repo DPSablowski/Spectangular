@@ -183,6 +183,11 @@ public:
     QSpinBox *spinBox_7;
     QLabel *lbl_tdamp;
     QDoubleSpinBox *doubleSpinBox_tdamp;
+    QGroupBox *grpSolRanges;
+    QGridLayout *grdSolRanges;
+    QCheckBox *checkBox_mask;
+    QLineEdit *lineEdit_mask;
+    QLabel *lbl_solranges;
     QGroupBox *grpResiduum;
     QGridLayout *grdResiduum;
     QLabel *lbl_28;
@@ -197,8 +202,8 @@ public:
     QDoubleSpinBox *doubleSpinBox_15;
     QLabel *lbl_31;
     QSpacerItem *sp_32;
-    QCheckBox *checkBox_mask;
-    QLineEdit *lineEdit_mask;
+    QCheckBox *checkBox_resrange;
+    QLineEdit *lineEdit_resrange;
     QCheckBox *checkBox_resstatic;
     QSpacerItem *sp_33;
     QWidget *tabOpt;
@@ -1155,6 +1160,29 @@ public:
 
         tabModel_v->addWidget(grpSolver);
 
+        grpSolRanges = new QGroupBox(tabModel_c);
+        grpSolRanges->setObjectName(QString::fromUtf8("grpSolRanges"));
+        grdSolRanges = new QGridLayout(grpSolRanges);
+        grdSolRanges->setObjectName(QString::fromUtf8("grdSolRanges"));
+        checkBox_mask = new QCheckBox(grpSolRanges);
+        checkBox_mask->setObjectName(QString::fromUtf8("checkBox_mask"));
+
+        grdSolRanges->addWidget(checkBox_mask, 0, 0, 1, 1);
+
+        lineEdit_mask = new QLineEdit(grpSolRanges);
+        lineEdit_mask->setObjectName(QString::fromUtf8("lineEdit_mask"));
+
+        grdSolRanges->addWidget(lineEdit_mask, 0, 1, 1, 1);
+
+        lbl_solranges = new QLabel(grpSolRanges);
+        lbl_solranges->setObjectName(QString::fromUtf8("lbl_solranges"));
+        lbl_solranges->setWordWrap(true);
+
+        grdSolRanges->addWidget(lbl_solranges, 1, 0, 1, 2);
+
+
+        tabModel_v->addWidget(grpSolRanges);
+
         grpResiduum = new QGroupBox(tabModel_c);
         grpResiduum->setObjectName(QString::fromUtf8("grpResiduum"));
         grdResiduum = new QGridLayout(grpResiduum);
@@ -1226,15 +1254,15 @@ public:
 
         grdResiduum->addLayout(rowRange_l, 2, 1, 1, 3);
 
-        checkBox_mask = new QCheckBox(grpResiduum);
-        checkBox_mask->setObjectName(QString::fromUtf8("checkBox_mask"));
+        checkBox_resrange = new QCheckBox(grpResiduum);
+        checkBox_resrange->setObjectName(QString::fromUtf8("checkBox_resrange"));
 
-        grdResiduum->addWidget(checkBox_mask, 3, 0, 1, 1);
+        grdResiduum->addWidget(checkBox_resrange, 3, 0, 1, 1);
 
-        lineEdit_mask = new QLineEdit(grpResiduum);
-        lineEdit_mask->setObjectName(QString::fromUtf8("lineEdit_mask"));
+        lineEdit_resrange = new QLineEdit(grpResiduum);
+        lineEdit_resrange->setObjectName(QString::fromUtf8("lineEdit_resrange"));
 
-        grdResiduum->addWidget(lineEdit_mask, 3, 1, 1, 3);
+        grdResiduum->addWidget(lineEdit_resrange, 3, 1, 1, 3);
 
         checkBox_resstatic = new QCheckBox(grpResiduum);
         checkBox_resstatic->setObjectName(QString::fromUtf8("checkBox_resstatic"));
@@ -2627,7 +2655,17 @@ public:
 #if QT_CONFIG(tooltip)
         doubleSpinBox_tdamp->setToolTip(QCoreApplication::translate("MainWindow", "LSQR with static lines: damping of the static spectrum, relative to the squared norm of each of its columns (0: off). The broad structure of the static spectrum is nearly undetermined (only the relative motion of the stars separates it from A and B): without damping LSQR needs many more iterations (iota Tri A, 47 x 70 000 pixels: 11 720 instead of 3 870) and A, B and the static spectrum take up large broad deviations of opposite sign. The lines of the static spectrum become smaller by this fraction.", nullptr));
 #endif // QT_CONFIG(tooltip)
-        grpResiduum->setTitle(QCoreApplication::translate("MainWindow", "Residuum", nullptr));
+        grpSolRanges->setTitle(QCoreApplication::translate("MainWindow", "Solution (equation system)", nullptr));
+#if QT_CONFIG(tooltip)
+        checkBox_mask->setToolTip(QCoreApplication::translate("MainWindow", "Leave wavelength ranges out of the equation system (and therefore also out of the residuum), e.g. telluric bands or lines the model cannot describe: file in the work folder, per line from and to in \303\205 and optionally the frame: obs (frame of the input spectra, default), A or B (rest frame of the component: the range moves with its RV, only the line of that star is left out). Then a name. In the frames A and B pixels partly inside get the weight of the part outside. If telluric_mask.dat does not exist, it is created with the strongest telluric bands and the strong chromospheric lines (Balmer, Ca II H&K, Mg b, Na D, Ca II IR triplet) and can then be edited.", nullptr));
+#endif // QT_CONFIG(tooltip)
+        checkBox_mask->setText(QCoreApplication::translate("MainWindow", "Exclude ranges in", nullptr));
+#if QT_CONFIG(tooltip)
+        lineEdit_mask->setToolTip(QCoreApplication::translate("MainWindow", "File of the ranges left out of the solution: from to [\303\205] [obs|A|B] [name]; '#' comments. Default telluric_mask.dat: created with the strongest telluric bands and strong chromospheric lines if missing.", nullptr));
+#endif // QT_CONFIG(tooltip)
+        lineEdit_mask->setText(QCoreApplication::translate("MainWindow", "telluric_mask.dat", nullptr));
+        lbl_solranges->setText(QCoreApplication::translate("MainWindow", "Frames per range: obs (default), A, B. The static spectrum: Data tab, \"Static lines only in\".", nullptr));
+        grpResiduum->setTitle(QCoreApplication::translate("MainWindow", "Residuum (evaluation only; the solution is unchanged)", nullptr));
         lbl_28->setText(QCoreApplication::translate("MainWindow", "Criterion", nullptr));
         checkBox_14->setText(QCoreApplication::translate("MainWindow", "Mean (\317\207\302\262)", nullptr));
         checkBox_15->setText(QCoreApplication::translate("MainWindow", "Peak", nullptr));
@@ -2639,17 +2677,17 @@ public:
         lbl_30->setText(QCoreApplication::translate("MainWindow", "to", nullptr));
         lbl_31->setText(QCoreApplication::translate("MainWindow", "\303\205", nullptr));
 #if QT_CONFIG(tooltip)
-        checkBox_mask->setToolTip(QCoreApplication::translate("MainWindow", "Leave wavelength ranges out of the solution and the residuum, e.g. telluric bands: file in the work folder with from and to in \303\205 (frame of the input spectra), one range per line. If telluric_mask.dat does not exist, it is created with the strongest telluric bands and the strong chromospheric lines (Balmer, Ca II H&K, Mg b, Na D, Ca II IR triplet) and can then be edited.", nullptr));
+        checkBox_resrange->setToolTip(QCoreApplication::translate("MainWindow", "Leave wavelength ranges out of the residuum only (also the residual statistics, the S/N estimate and the convergence criteria); the solution is unchanged. File in the work folder: per line from and to in \303\205 and optionally the frame: obs (frame of the input spectra, default), A or B (rest frame of the component: the range moves with its RV, e.g. a strong or variable line of one star). Then a name. Pixels partly inside count with the part outside. If residuum_exclude.dat does not exist, it is created with commented examples.", nullptr));
 #endif // QT_CONFIG(tooltip)
-        checkBox_mask->setText(QCoreApplication::translate("MainWindow", "Exclude ranges from", nullptr));
+        checkBox_resrange->setText(QCoreApplication::translate("MainWindow", "Exclude ranges in", nullptr));
 #if QT_CONFIG(tooltip)
-        lineEdit_mask->setToolTip(QCoreApplication::translate("MainWindow", "File with the excluded ranges (from, to in \303\205 per line, further text ignored; # comments). Default telluric_mask.dat: created with the strongest telluric bands and strong chromospheric lines if missing.", nullptr));
+        lineEdit_resrange->setToolTip(QCoreApplication::translate("MainWindow", "File of the ranges left out of the residuum: from to [\303\205] [obs|A|B] [name]; '#' comments.", nullptr));
 #endif // QT_CONFIG(tooltip)
-        lineEdit_mask->setText(QCoreApplication::translate("MainWindow", "telluric_mask.dat", nullptr));
+        lineEdit_resrange->setText(QCoreApplication::translate("MainWindow", "residuum_exclude.dat", nullptr));
 #if QT_CONFIG(tooltip)
-        checkBox_resstatic->setToolTip(QCoreApplication::translate("MainWindow", "Compute the residuum (and the residual statistics and the S/N estimate) without the pixels in the ranges of the file of the Data tab, \"Static lines only in\" (observatory frame; shifted by BC in corrected spectra). They stay in the solution. Takes effect with Read data or when ticked.", nullptr));
+        checkBox_resstatic->setToolTip(QCoreApplication::translate("MainWindow", "Compute the residuum (and the residual statistics and the S/N estimate) also without the pixels in the ranges of the file of the Data tab, \"Static lines only in\" (observatory frame; shifted by BC in corrected spectra). They stay in the solution. Takes effect with Read data or when ticked.", nullptr));
 #endif // QT_CONFIG(tooltip)
-        checkBox_resstatic->setText(QCoreApplication::translate("MainWindow", "Exclude the ranges of the static lines from the residuum", nullptr));
+        checkBox_resstatic->setText(QCoreApplication::translate("MainWindow", "Also exclude the ranges of the static lines (Data tab) from the residuum", nullptr));
         tabSettings->setTabText(tabSettings->indexOf(tabModel), QCoreApplication::translate("MainWindow", "Model", nullptr));
         grpTarget->setTitle(QCoreApplication::translate("MainWindow", "What is fitted", nullptr));
         labelFitTarget->setText(QCoreApplication::translate("MainWindow", "Individual RVs", nullptr));

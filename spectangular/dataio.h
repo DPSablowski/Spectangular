@@ -31,9 +31,28 @@ bool readNumbers(const std::string &file, std::vector<double> &values, std::stri
 bool readRanges(const std::string &file, std::vector<std::pair<double, double>> &ranges,
                 std::string &err, std::vector<std::string> *labels = nullptr);
 
+// Wavelength range with the frame it refers to: 'O' frame of the input spectra (observatory or
+// barycentric, as the spectra), 'A' / 'B' rest frame of component A / B (moves with its RV).
+struct FramedRange {
+    double from = 0.0, to = 0.0;   // Angstrom
+    char frame = 'O';
+    std::string label;
+};
+
+// Like readRanges; a third word that is exactly "obs", "A" or "B" gives the frame (default: obs),
+// the rest of the line is the label.
+bool readFramedRanges(const std::string &file, std::vector<FramedRange> &ranges, std::string &err);
+
+// Fraction of the pixel [c - h, c + h] (log10 lambda) inside [lo, hi] (log10 lambda), 0 ... 1.
+double rangeOverlap(double c, double h, double lo, double hi);
+
 // Default list of excluded ranges: strongest telluric bands and strong chromospheric lines
 // (file content in the format of readRanges)
 extern const char *const kTelluricMask;
+
+// Template of the file of the ranges left out of the residuum only (Model tab): examples only,
+// all commented
+extern const char *const kResiduumRanges;
 
 // Default file of the ranges of the static (telluric) lines: all telluric O2 and H2O systems
 // of the optical, the weak ones included (format of readRanges)

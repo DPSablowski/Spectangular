@@ -81,7 +81,9 @@ headers) instead of building anew: `git clean -xdn` lists them, `git clean -xdf`
     (SB1/SB2, static lines, flux ratio), the source of the RVs, which also decides what is
     fitted (file or cross-correlation: individual RVs; orbit: orbital elements), noise (S/N,
     weighting) and the values found when reading.
-  - *Model*: interpolation, solver and cores, residuum (criterion, edges, wavelength range).
+  - *Model*: interpolation, solver and cores, ranges left out of the solution (group
+    "Solution"), residuum (group "Residuum", evaluation only: criterion, edges, wavelength range,
+    ranges left out of the residuum only).
   - *Optimisation*: free orbital elements (ticked = free) or fixed RVs (spectrum numbers),
     method, start (New / Continue / initial file), maximum iterations, Auto Stop,
     Reinitiate, error estimation (curvature or Monte Carlo), flux ratios with the amplitudes of
@@ -179,14 +181,16 @@ s = 1 + α_X (c_j − mean c), c_j = −cos(2(ν_j + ω)) (maximal at the conjun
 α_A and α_B are start values (0: constant strengths); ticked "free", they are fitted by
 Levenberg-Marquardt together with the free orbital elements (orbit mode only; with Nelder-Mead and
 in the RV mode the start values are used unchanged; to fit only the amplitudes lock all elements).
+With RVs from file or cross-correlation the phase is taken from the orbital elements file and the
+times file (read with the data); without them the amplitudes are not applied (warning).
 The strengths multiply the flux-ratio weights: a flux ratio coupled to the orbit. Do not combine
 them with "Optimise flux ratios" (free ratio per spectrum). Error 57: a strength would become negative.
 The amplitudes are the average line, not a physical model; check them by splitting the data.
 
 ## Excluded wavelength ranges (telluric bands)
 
-Model tab, "Exclude ranges from": the pixels in the listed wavelength ranges (frame of the
-input spectra) take no part in the solution and the residuum. Use it for telluric bands: the
+Model tab, group "Solution", "Exclude ranges in": the pixels in the listed wavelength ranges
+(frame of the input spectra) take no part in the solution and the residuum. Use it for telluric bands: the
 two-component model cannot describe lines that stay in the observer frame and change with the
 airmass, and the least-squares fit then shifts the poorly determined broad level of A against
 B across the band (steps in the components). The same holds for chromospheric line cores,
@@ -204,6 +208,31 @@ see "Aligning the continua". Component pixels that lose more
 than half of their data to the ranges are not written (gaps in the output files), and with "Exclude edges" the pixels next to a range do
 not count in the residuum, as at the spectrum edges. A file created by an earlier version (only
 telluric bands) is kept; delete it to get the new default list.
+
+### Ranges in the rest frame of a star; ranges of the residuum only
+
+A third column `A` or `B` in a range file puts the range into the rest frame of that component
+(default `obs`: frame of the input spectra). The range is shifted with the star's RV for every
+spectrum, so only that star's line is left out, without widening for the RV range:
+
+```
+# from   to      frame  name
+8494.0  8502.0   A      Ca II 8498 of A
+7593    7701            O2 A band (frame of the spectra)
+```
+
+Such ranges move during an optimisation; instead of switching pixels on and off, every pixel
+gets the weight of its part outside the ranges (0...1, continuous in the RVs): rows of the
+system times sqrt(w), squared residuals times w. A third word other than exactly `obs`, `A`
+or `B` belongs to the name.
+
+Group "Residuum", "Exclude ranges in" (default `residuum_exclude.dat`, created with commented
+examples): ranges left out of the residuum, the residual statistics, the S/N estimate and the
+convergence criteria only; the solution is unchanged (e.g. Hβ, Mg b, Na D in a part without
+telluric lines). Same format and frames. "Also exclude the ranges of the static lines" adds
+the ranges of the static spectrum (Data tab). Error 59: file missing or invalid. The excluded
+ranges are shaded in the plot of the components (filled: solution, hatched: residuum only;
+blue A, red B, grey frame of the spectra).
 
 ## Aligning the continua of the observed spectra (Data tab, Noise)
 
@@ -294,7 +323,15 @@ tab) and the orbital elements file (Data tab, default `orbitelements.dat`). "Con
 start from these values, whichever method (Nelder-Mead or Levenberg-Marquardt) found them and
 whatever start values are in the inputs. Nelder-Mead uses the stored simplex when it matches
 the free parameters and the best state; otherwise it builds a new simplex around the best
-values. "New" starts from the inputs.
+values.
+
+The inputs (orbital elements file, RV file, cross-correlation files) are never overwritten by an
+optimisation. "Read data", "Solve" and the start of every optimisation (also "New") take the
+best state if it exists, fits the mode and the spectra and is not older than the input;
+otherwise the input. The messages say which one was used. The best state is also written after
+"Stop" (both methods), so the next "Solve" continues from the best values. To start from the
+inputs again, edit or save them again (the Editor shows the current elements; "Apply" writes
+them with your changes to the orbital elements file) or delete the best state.
 
 Do not choose the window too small: Nelder-Mead has long phases of slow progress in many
 dimensions.
@@ -401,6 +438,11 @@ and 9.3.
 - The optimisation step for omega in `initialstep.dat` is in radians (the editor shows degrees).
 - Configuration files (`.sps`): the first 58 lines keep the old format; further
   settings follow as `name=value`. Old files can still be read.
+- File → Open Configuration shows the results of the last run in the work folder again (from the
+  files, without computing): components, residuals per spectrum (`diffstatistic.dat`, also written
+  at the end of a Levenberg-Marquardt run in batch mode), convergence, RVs, orbital elements and
+  the errors of the last error estimation. Fitted amplitudes of the 2φ line strengths are kept in
+  `orbitelements_alpha.dat` and taken from there if the file is newer than the configuration.
 
 ## manual
 

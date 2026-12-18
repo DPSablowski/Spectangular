@@ -96,6 +96,24 @@ inline bool rowUncounted(arma::uword i){ return rowMasked(i) || (i<g_rowNearMask
 // ranges of the static lines from the residuum"): residuum, residual statistics, S/N estimate
 std::vector<char> g_rowResExcl;
 inline bool rowResExcluded(arma::uword i){ return i<g_rowResExcl.size() && g_rowResExcl[i]; }
+// Ranges with a frame (Model tab): solution ranges in the rest frame of A or B, and all ranges
+// of the residuum file. The ranges of A and B move with the RVs; the weights are set for every
+// matrix (buildDesignMatrix): per row the fraction of the pixel outside the ranges, continuous
+// in the RVs. Solution: rows (matrix and data) times sqrt(w); residuum: squared residuals
+// times w (residual vector: residuals times sqrt(w), same length for every evaluation).
+// Ranges of the solution file in the frame of the input spectra stay hard (g_rowMasked).
+std::vector<dataio::FramedRange> g_solRangesAB, g_resRanges;
+std::vector<double> g_rowSolW, g_rowResW;
+// Phase term of the 2phi line strengths in the RV modes (RVs from file or cross-correlation):
+// read with the data from the orbital elements file and the times file (the orbit in memory is
+// not used there: it may be missing or belong to an earlier run). Empty: not available, the
+// amplitudes do not act (message at Read data).
+std::vector<double> g_alphaPhaseRV;
+static std::vector<double> halfPeriodTermOf(const std::vector<double> &t, const std::vector<double> &el, int num);
+static bool resolveOrbit(std::vector<double> &el, QString &source);
+static QString applyBestRVs(const QDateTime &inputTime, const QString &inputName);
+inline double rowSolW(arma::uword i){ return i<g_rowSolW.size() ? g_rowSolW[i] : 1.0; }
+inline double rowCountW(arma::uword i){ return rowSolW(i)*(i<g_rowResW.size() ? g_rowResW[i] : 1.0); }
 // entries per column in total and in non-excluded rows (component pixels that lost more than
 // half of their data are not written)
 std::vector<arma::uword> g_colCountFull, g_colCountReal;
@@ -645,8 +663,10 @@ void MainWindow::on_actionPeriod_triggered()
     if(!(d.orbitalPeriod>0)){
         std::vector<std::vector<double>> rows;
         std::string err;
-        if(dataio::readTable((qPath+"/"+qOrbitFile).toStdString(), 1, rows, err) && !rows.empty() && rows[0][0]>0)
-            d.orbitalPeriod = rows[0][0];
+        std::vector<double> el;
+        QString src;
+        if(resolveOrbit(el, src) && el[0]>0) d.orbitalPeriod = el[0];
+        (void)rows; (void)err;
     }
     auto *dlg = new PeriodDialog(this);
     dlg->setAttribute(Qt::WA_DeleteOnClose);
@@ -1031,10 +1051,16 @@ void MainWindow::read_data(){
         for(int i=0; i<num; i++) otimes[i]=t[i][0];
 
         std::vector<double> el;
-        if(!dataio::readNumbers(fileIn(qOrbitFile), el, ioErr) || el.size()<7){
+        QString source;
+        if(!resolveOrbit(el, source)){
             reportError(QString(sb2 ? "Error 6" : "Error 12")+": File "+qPath+"/"+qOrbitFile
                         +" (orbital elements, Data tab) does not exist or is incomplete! Set the orbital elements via the Editor.");
             return;
+        }
+        {
+            const QString m = "Orbital elements from "+source+".";
+            cout<<m.toStdString()<<endl;
+            if(runow==0) ui->plainTextEdit_2->appendPlainText(m);
         }
         for(int i=0; i<7; i++) orbele[i]=el[i];
         {
@@ -1067,6 +1093,11 @@ void MainWindow::read_data(){
             RV1[i]=rows[i][0];
             if(sb2) RV3[i]=rows[i][1];
         }
+        const QString m = applyBestRVs(QFileInfo(qPath+"/"+ui->lineEdit_2->text()).lastModified(), ui->lineEdit_2->text());
+        if(!m.isEmpty()){
+            cout<<m.toStdString()<<endl;
+            if(runow==0) ui->plainTextEdit_2->appendPlainText(m);
+        }
     }
     else if(ui->checkBox->isChecked()){
         // from CroCo: one file <name><g>.txt per spectrum
@@ -1087,6 +1118,16 @@ void MainWindow::read_data(){
                     RV3[g-mini]=-RV3[g-mini];
                 }
             }
+        }
+        QDateTime newest;
+        for(int g=mini; g<=maxi; g++){
+            const QDateTime t = QFileInfo(qPath+"/"+ui->lineEdit->text()+QString::number(g)+".txt").lastModified();
+            if(!newest.isValid() || t>newest) newest = t;
+        }
+        const QString m = applyBestRVs(newest, ui->lineEdit->text()+"*.txt");
+        if(!m.isEmpty()){
+            cout<<m.toStdString()<<endl;
+            if(runow==0) ui->plainTextEdit_2->appendPlainText(m);
         }
     }
     else{
@@ -1196,6 +1237,10 @@ void MainWindow::read_data(){
     // excluded wavelength ranges (Model tab)
     g_rowMasked.clear();
     g_rowNearMask.clear();
+    g_solRangesAB.clear();
+    g_resRanges.clear();
+    g_rowSolW.clear();
+    g_rowResW.clear();
     if(ui->checkBox_mask->isChecked()){
         const QString name = ui->lineEdit_mask->text().trimmed();
         if(name.isEmpty()){
@@ -1215,11 +1260,19 @@ void MainWindow::read_data(){
             cout<<m.toStdString()<<endl;
             ui->plainTextEdit_2->appendPlainText(m);
         }
-        std::vector<std::pair<double, double>> ranges;
+        std::vector<dataio::FramedRange> framed;
         std::string rerr;
-        if(!dataio::readRanges(file.toStdString(), ranges, rerr)){
+        if(!dataio::readFramedRanges(file.toStdString(), framed, rerr)){
             reportError("Error 47: "+QString::fromStdString(rerr));
             return;
+        }
+        // frame of the input spectra: rows removed; frames A and B: weights per matrix
+        std::vector<std::pair<double, double>> ranges;
+        int nB = 0;
+        for(const auto &r : framed){
+            if(r.frame=='O') ranges.emplace_back(r.from, r.to);
+            else if(r.frame=='B' && !ui->checkBox_4->isChecked()) ++nB;
+            else g_solRangesAB.push_back(r);
         }
         std::vector<double> lw(W.begin(), W.end());
         const size_t nm = dataio::markRanges(lw, ranges, g_rowMasked);
@@ -1228,11 +1281,91 @@ void MainWindow::read_data(){
             return;
         }
         std::ostringstream m;
-        m<<"Excluded ranges ("<<name.toStdString()<<"): "<<ranges.size()<<" ranges, "
-         <<nm<<" of "<<W.n_elem<<" pixels ("<<setprecision(3)<<100.0*double(nm)/double(W.n_elem)<<" %).";
+        m<<"Solution without the ranges of "<<name.toStdString()<<": "<<ranges.size()<<" in the frame of the spectra ("
+         <<nm<<" of "<<W.n_elem<<" pixels, "<<setprecision(3)<<100.0*double(nm)/double(W.n_elem)<<" %)";
+        if(!g_solRangesAB.empty()) m<<", "<<g_solRangesAB.size()<<" in the rest frame of A or B (follow the RVs)";
+        m<<".";
+        if(nB>0) m<<" "<<nB<<" ranges of B ignored (no SB2).";
         cout<<m.str()<<endl;
         ui->plainTextEdit_2->appendPlainText(QString::fromStdString(m.str()));
         if(nm==0) g_rowMasked.clear();
+    }
+
+    // 2phi line strengths in the RV modes: phase from the orbital elements and times files
+    g_alphaPhaseRV.clear();
+    if(!ui->checkBox_16->isChecked()){
+        const double aA = ui->doubleSpinBox_alphaA->value(), aB = ui->doubleSpinBox_alphaB->value();
+        if(aA!=0.0 || aB!=0.0){
+            QString why;
+            std::vector<double> el;
+            std::vector<std::vector<double>> rows;
+            std::string e1, e2;
+            QString osrc;
+            if(!resolveOrbit(el, osrc))
+                why = "orbital elements file "+qOrbitFile+" missing or incomplete";
+            else if(!orbit::elementsValid(el[0], el[1]))
+                why = "orbital elements in "+qOrbitFile+" invalid";
+            else if(!dataio::readTable((qPath+"/"+ui->lineEdit_18->text()).toStdString(), 1, rows, e2))
+                why = "times file "+ui->lineEdit_18->text()+" missing or unreadable";
+            else if(int(rows.size())!=num)
+                why = QString("times file %1 has %2 lines for %3 spectra").arg(ui->lineEdit_18->text()).arg(rows.size()).arg(num);
+            QString m;
+            if(why.isEmpty()){
+                std::vector<double> t;
+                for(const auto &r : rows) t.push_back(r[0]);
+                g_alphaPhaseRV = halfPeriodTermOf(t, el, num);
+                m = "2phi line strengths (alpha_A "+QString::number(aA)+", alpha_B "+QString::number(aB)
+                    +"): phase from the orbital elements of "+osrc+" and "+ui->lineEdit_18->text()+" (RVs from file / cross-correlation).";
+            }
+            else{
+                m = "WARNING: 2phi line strengths are NOT applied (alpha_A "+QString::number(aA)+", alpha_B "
+                    +QString::number(aB)+"): with RVs from file or cross-correlation the phase needs the orbital "
+                    "elements and times files; "+why+".";
+            }
+            (why.isEmpty() ? cout : cerr)<<m.toStdString()<<endl;
+            if(runow==0) ui->plainTextEdit_2->appendPlainText(m);
+        }
+    }
+
+    // ranges left out of the residuum only (Model tab)
+    if(ui->checkBox_resrange->isChecked()){
+        const QString name = ui->lineEdit_resrange->text().trimmed();
+        if(name.isEmpty()){
+            reportError("Error 59: No file of the ranges excluded from the residuum given (Model tab).");
+            return;
+        }
+        const QString file = qPath+"/"+name;
+        if(!QFile::exists(file)){
+            if(name!="residuum_exclude.dat"){
+                reportError("Error 59: File of the ranges excluded from the residuum "+file+" does not exist.");
+                return;
+            }
+            std::ofstream out(file.toStdString().c_str());
+            out<<dataio::kResiduumRanges;
+            const QString m = "Ranges excluded from the residuum: template with commented examples written to "+file
+                              +" (no range active yet).";
+            cout<<m.toStdString()<<endl;
+            ui->plainTextEdit_2->appendPlainText(m);
+        }
+        std::string rerr;
+        if(!dataio::readFramedRanges(file.toStdString(), g_resRanges, rerr)){
+            reportError("Error 59: "+QString::fromStdString(rerr));
+            return;
+        }
+        int nO = 0, nA = 0, nB = 0, nIgn = 0;
+        std::vector<dataio::FramedRange> keep;
+        for(const auto &r : g_resRanges){
+            if(r.frame=='B' && !ui->checkBox_4->isChecked()){ ++nIgn; continue; }
+            (r.frame=='O' ? nO : r.frame=='A' ? nA : nB)++;
+            keep.push_back(r);
+        }
+        g_resRanges = keep;
+        std::ostringstream m;
+        m<<"Residuum without the ranges of "<<name.toStdString()<<": "<<nO<<" in the frame of the spectra, "
+         <<nA<<" of A, "<<nB<<" of B (the solution is unchanged).";
+        if(nIgn>0) m<<" "<<nIgn<<" ranges of B ignored (no SB2).";
+        cout<<m.str()<<endl;
+        ui->plainTextEdit_2->appendPlainText(QString::fromStdString(m.str()));
     }
 
     // align the continua of the spectra to their mean (Data tab, Noise): removes differences of
@@ -1642,6 +1775,37 @@ static void writeBestState(bool rvMode, double residuum)
     }
 }
 
+// Reads the best state: RV mode a = RVs of A, b = RVs of B (spectra mini..maxi); orbit mode
+// a = 7 elements. false if there is none, it is incomplete or belongs to other spectra.
+static bool parseBestState(bool rvMode, std::vector<double> &a, std::vector<double> &b, double &residuum)
+{
+    std::ifstream in(bestStateFile(rvMode).toStdString().c_str());
+    if(!in) return false;
+    std::string head;
+    if(!std::getline(in, head) || head.rfind("# Spectangular best state", 0)!=0) return false;
+    if(head.find(rvMode ? "(RVs " : "(P e ")==std::string::npos) return false;
+    residuum = std::numeric_limits<double>::quiet_NaN();
+    {
+        const size_t k = head.find("residuum ");
+        if(k!=std::string::npos) residuum = std::atof(head.c_str()+k+9);
+    }
+    if(rvMode){
+        const size_t k = head.find("spectra ");
+        if(k==std::string::npos || num<1) return false;
+        int i0=0, i1=0;
+        std::istringstream hs(head.substr(k+8));
+        if(!(hs>>i0>>i1) || i0!=mini || i1!=maxi) return false;
+        a.assign(size_t(num), 0.0);
+        b.assign(size_t(num), 0.0);
+        for(int j=0; j<num; j++) if(!(in>>a[j]>>b[j]) || !std::isfinite(a[j]) || !std::isfinite(b[j])) return false;
+        return true;
+    }
+    a.assign(7, 0.0);
+    b.clear();
+    for(int e=0; e<7; e++) if(!(in>>a[e]) || !std::isfinite(a[e])) return false;
+    return orbit::elementsValid(a[0], a[1]);
+}
+
 // Loads the best state into RV1/RV3 or orbele. false (nothing changed) if there is none or it
 // belongs to another set of spectra. residuum: as stored (with the settings of that run).
 static bool loadBestState(bool rvMode, double &residuum)
@@ -1673,6 +1837,52 @@ static bool loadBestState(bool rvMode, double &residuum)
     if(!orbit::elementsValid(el[0], el[1])) return false;
     for(int e=0; e<7; e++) orbele[e]=el[e];
     return true;
+}
+
+// Current orbital elements: the best state of the last optimisation (beststate_orbit) if it is
+// valid and not older than the orbital elements file (the inputs are never overwritten; an
+// edited elements file is newer and is used), otherwise the orbital elements file. Returns
+// false if neither can be read; source: description for the messages.
+static bool resolveOrbit(std::vector<double> &el, QString &source)
+{
+    std::vector<double> best, dummy, in;
+    double rb = 0.0;
+    std::string err;
+    const QString inFile = qPath+"/"+qOrbitFile;
+    const bool haveIn = dataio::readNumbers(inFile.toStdString(), in, err) && in.size()>=7;
+    const bool haveBest = parseBestState(false, best, dummy, rb);
+    const QFileInfo fb(bestStateFile(false)), fi(inFile);
+    if(haveBest && (!haveIn || fb.lastModified()>=fi.lastModified())){
+        el = best;
+        source = fb.fileName()+" (best state of the last optimisation, residuum "+QString::number(rb, 'g', 10)
+                 +(haveIn ? "; newer than "+qOrbitFile+")" : "; "+qOrbitFile+" missing)");
+        return true;
+    }
+    if(haveIn){
+        el.assign(in.begin(), in.begin()+7);
+        source = qOrbitFile+(haveBest ? " (newer than "+fb.fileName()+")" : QString());
+        return true;
+    }
+    return false;
+}
+
+// RV modes: the best RVs of the last optimisation (beststate_rv) replace the RVs of the inputs
+// if they belong to these spectra and are not older than the newest input file. Message or empty.
+static QString applyBestRVs(const QDateTime &inputTime, const QString &inputName)
+{
+    std::vector<double> a, b;
+    double rb = 0.0;
+    if(!parseBestState(true, a, b, rb)) return QString();
+    const QFileInfo fb(bestStateFile(true));
+    if(inputTime.isValid() && fb.lastModified()<inputTime)
+        return "RVs from "+inputName+" (newer than "+fb.fileName()+").";
+    for(int j=0; j<num; j++){
+        RV1[j] = a[size_t(j)];
+        RV3[j] = b[size_t(j)];
+        if(RV2.size()>j) RV2[j] = RV3[j]-RV1[j];
+    }
+    return "RVs from "+fb.fileName()+" (best state of the last optimisation, residuum "+QString::number(rb, 'g', 10)
+           +"; newer than "+inputName+").";
 }
 
 // Stored simplex for "Continue": nu+1 residua (optval) and (nu+1)*nu values (optmat).
@@ -2530,6 +2740,8 @@ void MainWindow::Optimisation()
                 logRVs(LogFile);
                 LogFile<<endl;
                 saveSimplex();
+                writeBestState(true, y[Pl]);     // "Read data" and "Solve" continue from it
+                g_bestStateS = y[Pl];
                 abortt=0;
                 this->setCursor(QCursor(Qt::ArrowCursor));
                 MainWindow::enableButtons();
@@ -2544,8 +2756,11 @@ void MainWindow::Optimisation()
 
         saveSimplex();
 
-        // adopt best RVs (M6)
+        // adopt best RVs (M6); best state: "Read data" and "Solve" continue from it (the RV
+        // inputs are not overwritten)
         applyRow(P.row(Pl));
+        writeBestState(true, y[Pl]);
+        g_bestStateS = y[Pl];
 
         LogFile<<ym<<"          "<<ys<<endl;
         LogFile<<" End Optimisation "<<endl;
@@ -3068,18 +3283,18 @@ void MainWindow::Optimisation()
                       }
                   }
               };
+              // best vertex: elements in memory and best state (the orbital elements file, an
+              // input, is not overwritten; "Read data" and "Solve" continue from the best state)
               auto writeBestOrbit = [&](){
-                  ofstream borbit((qPath+"/"+qOrbitFile).toStdString().c_str());
                   int pc=0;
                   for(int e=0; e<7; e++){
                       if(pvf[e]==0){
-                          borbit<<setprecision(14)<<P(Pl,pc)<<endl;
+                          orbele[e] = P(Pl,pc);
                           ++pc;
                       }
-                      else{
-                          borbit<<setprecision(14)<<orbele[e]<<endl;
-                      }
                   }
+                  writeBestState(false, y[Pl]);
+                  g_bestStateS = y[Pl];
               };
         nm::Coefficients nmCoef;
         nmCoef.alpha=alpha;
@@ -3242,6 +3457,7 @@ void MainWindow::Optimisation()
                               }
                               LogFile<<endl;
                               saveSimplex();
+                              writeBestOrbit();
                               abortt=0;
                               this->setCursor(QCursor(Qt::ArrowCursor));
                               MainWindow::enableButtons();
@@ -3896,8 +4112,9 @@ bool MainWindow::fitStrengthsWindowed(int &iters, double &change, QString &note)
                 const arma::uword i = oldRow[rr];
                 const int a = int(i/arma::uword(logbin)), px = int(i%arma::uword(logbin));
                 if(px<edge || px>=logbin-edge || rowUncounted(i)) continue;
-                tt[a] += t(rr)*t(rr);
-                td[a] += t(rr)*(Cs(rr)-model(rr)+t(rr));
+                const double ws = rowSolW(i);
+                tt[a] += ws*t(rr)*t(rr);
+                td[a] += ws*t(rr)*(Cs(rr)-model(rr)+t(rr));
             }
             double sum = 0.0;
             for(int a=0; a<num; a++){
@@ -3952,8 +4169,9 @@ bool MainWindow::fitStaticStrengths(std::vector<std::vector<double>> &w)
             for(int px=edge; px<logbin-edge; px++){
                 const arma::uword i = arma::uword(a)*logbin + px;
                 if(rowUncounted(i)) continue;
-                tt += t(i)*t(i);
-                td += t(i)*(C(i)-model(i)+t(i));
+                const double ws = rowSolW(i);
+                tt += ws*t(i)*t(i);
+                td += ws*t(i)*(C(i)-model(i)+t(i));
             }
             // (lower bound > 0: the update is multiplicative, a strength of exactly 0 would
             // remove the static columns of the spectrum and could never recover)
@@ -3987,6 +4205,8 @@ arma::vec MainWindow::residualVector(const arma::vec &res)
         }
         double d = res(i)-C(i);
         if(!g_specW.empty() && logbin>0) d *= g_specW[i/arma::uword(logbin)];
+        const double w = rowCountW(i);
+        if(w<1.0) d *= std::sqrt(w);         // ranges of A/B and of the residuum: weight, no gap
         r.push_back(d);
     }
     return arma::vec(r);
@@ -4342,12 +4562,19 @@ bool MainWindow::optimiseLM(std::ofstream &LogFile, std::ofstream &soptd)
     }
     // restore the best point (the simplex vertices were not evaluated)
     setParams(xbest);
-    // orbit mode: best elements to the orbital elements file, as in the Nelder-Mead branch, so that
-    // "Read data" and "Solve" continue from the result
+    // matrix and solution of the best point: residuals per spectrum (file of the Output tab, also in
+    // batch mode) belong to the result and are shown again when the configuration is loaded
+    MainWindow::ConstructMatrix();
+    if(MainWindow::DivideConquer()<orbit::kInvalidPenalty) MainWindow::plotResidualStatistics();
+    // best state (elements or RVs of the result; "Read data" and "Solve" continue from it, the
+    // inputs are not overwritten), also after Stop
+    writeBestState(rvMode, rbest);
+    g_bestStateS = rbest;
     if(!rvMode){
-        std::ofstream borbit((qPath+"/"+qOrbitFile).toStdString().c_str());
-        borbit<<setprecision(14);
-        for(int e=0; e<7; e++) borbit<<orbele[e]<<(e<6 ? "\n" : "");
+        // amplitudes of the 2phi line strengths next to the elements (restored on loading the
+        // configuration, see loadConfiguration)
+        if(!alphaFree.empty() || ui->doubleSpinBox_alphaA->value()!=0.0 || ui->doubleSpinBox_alphaB->value()!=0.0)
+            MainWindow::writeAlphaFile();
     }
     ui->spinBox_4->setValue(res.iterations);
     return true;
@@ -4362,19 +4589,32 @@ bool MainWindow::optimiseLM(std::ofstream &LogFile, std::ofstream &soptd)
 // maximal at the conjunctions (line of sight in the orbital plane), mean over the spectra
 // removed. nu_j: true anomaly of the elements orbele at the time of spectrum j. Zeros without
 // times or with invalid elements.
-static std::vector<double> halfPeriodTerm(int num)
+// c_j = -cos 2(nu_j + omega), mean subtracted; t: times, el: P, e, K_A, K_B, gamma, T_peri, omega
+static std::vector<double> halfPeriodTermOf(const std::vector<double> &t, const std::vector<double> &el, int num)
 {
     std::vector<double> c(size_t(std::max(num, 0)), 0.0);
-    if(num<1 || otimes.size()<num || orbele.size()<7 || !orbit::elementsValid(orbele[0], orbele[1])) return c;
+    if(num<1 || int(t.size())<num || el.size()<7 || !orbit::elementsValid(el[0], el[1])) return c;
     double mean = 0.0;
     for(int j=0; j<num; j++){
-        const double nu = orbit::trueAnomaly(otimes[j], orbele[0], orbele[1], orbele[5]);
-        c[j] = -std::cos(2.0*(nu+orbele[6]));
+        const double nu = orbit::trueAnomaly(t[size_t(j)], el[0], el[1], el[5]);
+        c[j] = -std::cos(2.0*(nu+el[6]));
         mean += c[j];
     }
     mean /= num;
     for(double &v : c) v -= mean;
     return c;
+}
+
+// orbit mode: the elements and times of the current evaluation (orbele, otimes, read with the
+// data and changed by the optimisation); RV modes: from the files, read with the data
+static std::vector<double> halfPeriodTerm(int num, bool orbitMode)
+{
+    if(!orbitMode){
+        if(int(g_alphaPhaseRV.size())==num) return g_alphaPhaseRV;
+        return std::vector<double>(size_t(std::max(num, 0)), 0.0);
+    }
+    std::vector<double> t(otimes.begin(), otimes.end()), el(orbele.begin(), orbele.end());
+    return halfPeriodTermOf(t, el, num);
 }
 
 bool MainWindow::buildDesignMatrix(bool interactive)
@@ -4412,7 +4652,7 @@ bool MainWindow::buildDesignMatrix(bool interactive)
     std::vector<double> mA(Mval1.begin(), Mval1.begin()+num), mB(Mval2.begin(), Mval2.begin()+num);
     const double alphaA = ui->doubleSpinBox_alphaA->value(), alphaB = ui->doubleSpinBox_alphaB->value();
     if(alphaA!=0.0 || alphaB!=0.0){
-        const std::vector<double> c = halfPeriodTerm(num);
+        const std::vector<double> c = halfPeriodTerm(num, ui->checkBox_16->isChecked());
         for(int j=0; j<num; j++){
             mA[j] *= 1.0+alphaA*c[j];
             mB[j] *= 1.0+alphaB*c[j];
@@ -4490,19 +4730,48 @@ bool MainWindow::buildDesignMatrix(bool interactive)
     }
 
     g_layout = dis::buildMatrix(spec, M);
-    if(!g_rowMasked.empty()){
-        if(g_rowMasked.size()==size_t(M.n_rows)){                 // excluded ranges: rows removed
-            M.sync();
-            g_colCountFull.assign(M.n_cols, 0);
-            g_colCountReal.assign(M.n_cols, 0);
-            for(arma::uword c=0; c<M.n_cols; c++){
-                g_colCountFull[c] = M.col_ptrs[c+1]-M.col_ptrs[c];
-                for(arma::uword k=M.col_ptrs[c]; k<M.col_ptrs[c+1]; k++)
-                    if(!g_rowMasked[M.row_indices[k]]) g_colCountReal[c]++;
+    // weights of the ranges in the rest frames of A and B (solution) and of the residuum ranges,
+    // for the RVs of this matrix
+    {
+        const size_t nr = size_t(num)*size_t(logbin);
+        const double h = 0.5*g_dlog;
+        auto weights = [&](const std::vector<dataio::FramedRange> &rg, std::vector<double> &w){
+            w.clear();
+            if(rg.empty() || W.n_elem<nr) return;
+            w.assign(nr, 1.0);
+            for(const auto &r : rg){
+                const double lo = std::log10(r.from), hi = std::log10(r.to);
+                for(int j=0; j<num; j++){
+                    double s = 0.0;                    // shift of the frame in log10 lambda
+                    if(r.frame=='A') s = dis::pixelShift(spec.rvA[j], g_dlog)*g_dlog;
+                    else if(r.frame=='B'){
+                        if(!sb2 || int(spec.rvB.size())<num) continue;
+                        s = dis::pixelShift(spec.rvB[j], g_dlog)*g_dlog;
+                    }
+                    const size_t o = size_t(j)*size_t(logbin);
+                    for(int i=0; i<logbin; i++){
+                        const double f = dataio::rangeOverlap(W(o+i)-s, h, lo, hi);
+                        if(f>0) w[o+i] = std::max(0.0, w[o+i]-f);
+                    }
+                }
             }
-            dis::dropRows(M, g_rowMasked);
+        };
+        weights(g_solRangesAB, g_rowSolW);
+        weights(g_resRanges, g_rowResW);
+    }
+    if(!g_rowMasked.empty() && g_rowMasked.size()!=size_t(M.n_rows)) g_rowMasked.clear();
+    if(!g_rowMasked.empty() || !g_rowSolW.empty()){
+        // entries per column in total and in rows that stay (component pixels that lost more
+        // than half of their data are not written)
+        M.sync();
+        g_colCountFull.assign(M.n_cols, 0);
+        g_colCountReal.assign(M.n_cols, 0);
+        for(arma::uword c=0; c<M.n_cols; c++){
+            g_colCountFull[c] = M.col_ptrs[c+1]-M.col_ptrs[c];
+            for(arma::uword k=M.col_ptrs[c]; k<M.col_ptrs[c+1]; k++)
+                if(!rowMasked(M.row_indices[k]) && rowSolW(M.row_indices[k])>=0.5) g_colCountReal[c]++;
         }
-        else g_rowMasked.clear();
+        if(!g_rowMasked.empty()) dis::dropRows(M, g_rowMasked);   // excluded ranges: rows removed
     }
     if(!g_ratioShape.empty()){
         // x = y / rho at the rest wavelength of each column (static lines: unchanged)
@@ -4735,29 +5004,35 @@ bool MainWindow::solveSystem(dis::Solver solver)
     }
     const arma::vec *pd = damp.n_elem ? &damp : nullptr;
     dis::SolveResult r;
-    if(g_specW.empty() || int(g_specW.size())!=num){
+    const bool specW = !g_specW.empty() && int(g_specW.size())==num;
+    const bool rowW = !g_rowSolW.empty() && g_rowSolW.size()==size_t(M.n_rows);
+    arma::sp_mat Mw;
+    if(!specW && !rowW){
         r = dis::solve(M, C, X, solver, px0, pd);
     }
     else{
-        // weighted least squares: rows of spectrum j (matrix and data) times w_j
-        arma::sp_mat Mw = M;
+        // weighted least squares: rows (matrix and data) times w_j of the spectrum and
+        // sqrt(w) of the ranges in the rest frames of A and B
+        auto f = [&](arma::uword i){
+            return (specW ? g_specW[i/arma::uword(logbin)] : 1.0)*(rowW ? std::sqrt(g_rowSolW[i]) : 1.0);
+        };
+        Mw = M;
         Mw.sync();
         double *val = arma::access::rwp(Mw.values);
-        for(arma::uword k=0; k<Mw.n_nonzero; k++){
-            val[k] *= g_specW[Mw.row_indices[k]/arma::uword(logbin)];
-        }
+        for(arma::uword k=0; k<Mw.n_nonzero; k++) val[k] *= f(Mw.row_indices[k]);
+        if(rowW) Mw.clean(0.0);      // rows of weight 0: no entries (empty columns below)
         arma::vec Cw = C;
-        for(arma::uword i=0; i<Cw.n_elem; i++) Cw(i) *= g_specW[i/arma::uword(logbin)];
+        for(arma::uword i=0; i<Cw.n_elem; i++) Cw(i) *= f(i);
         r = dis::solve(Mw, Cw, X, solver, px0, pd);
     }
     if(!r.ok){
         cerr<<"Solving failed: "<<r.message<<endl;
         return false;
     }
-    if(!g_rowMasked.empty()){
+    if(!g_rowMasked.empty() || rowW){
         // columns only in excluded ranges are undetermined: 0 (a warm start would keep its
         // start value there)
-        const std::vector<char> empty = dis::emptyColumns(M);
+        const std::vector<char> empty = dis::emptyColumns(rowW ? Mw : M);
         for(arma::uword c=0; c<X.n_elem && c<empty.size(); c++) if(empty[c]) X(c) = 0.0;
     }
     if(solver==dis::Solver::Lsqr){
@@ -4825,8 +5100,9 @@ std::vector<double> MainWindow::estimateSnr(const arma::vec &res)
             const arma::uword i = arma::uword(a)*logbin + px;
             if(range && !((W(i)>lo) && (W(i)<hi))) continue;
             if(rowUncounted(i) || rowResExcluded(i)) continue;
-            s += (res(i)-C(i))*(res(i)-C(i));
-            d += std::max(0.0, 1.0-lev(i));
+            const double wr = rowCountW(i);
+            s += wr*(res(i)-C(i))*(res(i)-C(i));
+            d += wr*std::max(0.0, 1.0-lev(i));
         }
         const double snr = (d>0 && s>0) ? 1.0/std::sqrt(s/d) : 0.0;
         est.push_back(snr);
@@ -4862,6 +5138,7 @@ double MainWindow::computeResiduum(const arma::vec &res, int *nbins)
     double hi = range ? log10(ui->doubleSpinBox_15->value()) : 0.0;
     double r = 0.0;
     int n = 0;
+    double nw = 0.0;
     const int edge = std::max(0, g_edgeMargin);
     std::vector<char> used(res.n_elem, 0);
     for(arma::uword i=0; i<res.n_elem; i++){
@@ -4871,12 +5148,15 @@ double MainWindow::computeResiduum(const arma::vec &res, int *nbins)
             int px = int(i % arma::uword(logbin));
             if(px<edge || px>=logbin-edge) continue;
         }
+        const double wr = rowCountW(i);
+        if(!(wr>0)) continue;
         used[i] = 1;
-        double d2 = pow(res(i)-C(i), 2);
+        double d2 = pow(res(i)-C(i), 2)*wr;
         if(!g_specW.empty() && logbin>0){
             const double w = g_specW[i/arma::uword(logbin)];
             d2 *= w*w;   // weighted residuum (chi^2 = residuum^2 / sigma_bar^2)
         }
+        nw += wr;
         ++n;
         if(mean){
             r += d2;
@@ -4886,7 +5166,7 @@ double MainWindow::computeResiduum(const arma::vec &res, int *nbins)
         }
     }
     if(mean) r = sqrt(r);
-    if(nbins) *nbins = n;
+    if(nbins) *nbins = (g_rowSolW.empty() && g_rowResW.empty()) ? n : int(std::lround(nw));   // weighted count
     // unknowns occurring in the counted bins (for the degrees of freedom)
     int cols = 0;
     if(M.n_rows==res.n_elem){
@@ -5084,7 +5364,7 @@ void MainWindow::writeSolution(const arma::vec &res, const QString &fA, const QS
     // excluded ranges: undetermined component pixels and excluded data pixels are not written
     // (gaps in the files)
     std::vector<char> emptyCol;
-    if(!g_rowMasked.empty() && g_colCountFull.size()==M.n_cols && g_colCountReal.size()==M.n_cols){
+    if((!g_rowMasked.empty() || !g_rowSolW.empty()) && g_colCountFull.size()==M.n_cols && g_colCountReal.size()==M.n_cols){
         emptyCol.assign(M.n_cols, 0);
         for(arma::uword c=0; c<M.n_cols; c++)
             emptyCol[c] = 2*g_colCountReal[c] < g_colCountFull[c];   // lost more than half
@@ -5128,7 +5408,7 @@ void MainWindow::writeSolution(const arma::vec &res, const QString &fA, const QS
         std::ofstream f;
         if(openOut(fDiff, f)){
             for(arma::uword i=0; i<res.n_elem; i++){
-                if(!rowMasked(i)) f<<pow(10, W(i))<<" "<<(res(i)-C(i))<<"\n";
+                if(!rowMasked(i) && rowSolW(i)>=0.5) f<<pow(10, W(i))<<" "<<(res(i)-C(i))<<"\n";
                 if((i&4095)==0) dis::keepAlive();
             }
         }
@@ -5138,12 +5418,13 @@ void MainWindow::writeSolution(const arma::vec &res, const QString &fA, const QS
         std::ofstream f;
         if(openOut(fErr, f)){
             for(int i=0; i<logbin; i++){
-                double m = 0.0;
-                int cnt = 0;
+                double m = 0.0, cnt = 0.0;      // weighted by the ranges of A/B (else 1)
                 for(int n=0; n<num; n++){
-                    if(rowMasked(arma::uword(i+n*logbin))) continue;
-                    m += res(i+n*logbin)-C(i+n*logbin);
-                    ++cnt;
+                    const arma::uword r = arma::uword(i+n*logbin);
+                    if(rowMasked(r)) continue;
+                    const double ws = rowSolW(r);
+                    m += ws*(res(r)-C(r));
+                    cnt += ws;
                 }
                 if(cnt>0) f<<pow(10, W(i))<<"\t"<<m/cnt<<"\n";
             }
@@ -5401,7 +5682,7 @@ void MainWindow::plotResidualStatistics()
 
     QVector<double> qx(num), qmean(num), qrms(num);
     double allS2 = 0.0;
-    long allN = 0;
+    double allN = 0.0;
     std::ofstream f((qPath+"/"+qDiffStat).toStdString().c_str());
     f<<"# Residuals per spectrum, observation - model";
     if(std::isfinite(l2) || l1>0) f<<", "<<l1<<" - "<<l2<<" A";
@@ -5411,23 +5692,26 @@ void MainWindow::plotResidualStatistics()
      <<"\tpixels\tmean\trms\tstd"<<(timeCol ? "\ttime" : "")<<"\n";
     f<<setprecision(10);
     for(int j=0; j<num; j++){
-        double s1 = 0.0, s2 = 0.0;
+        double s1 = 0.0, s2 = 0.0, nw = 0.0;     // weighted sums (weights of the ranges, else 1)
         int n = 0;
         for(int i=edge; i<logbin-edge; i++){
             const double lam = std::pow(10.0, W(j*logbin+i));
             if(lam<l1 || lam>l2) continue;
             if(rowUncounted(arma::uword(j*logbin+i)) || rowResExcluded(arma::uword(j*logbin+i))) continue;
+            const double wr = rowCountW(arma::uword(j*logbin+i));
+            if(!(wr>0)) continue;
             const double d = C(j*logbin+i) - model(j*logbin+i);
-            s1 += d;
-            s2 += d*d;
+            s1 += wr*d;
+            s2 += wr*d*d;
+            nw += wr;
             ++n;
         }
         allS2 += s2;
-        allN += n;
-        const double mean = n>0 ? s1/n : 0.0;
-        const double rms = n>0 ? std::sqrt(s2/n) : 0.0;
-        const double sd = n>1 ? std::sqrt(std::max(0.0, (s2 - n*mean*mean)/(n-1))) : 0.0;
-        f<<(j+mini)<<"\t"<<x[j]<<"\t"<<n<<"\t"<<mean<<"\t"<<rms<<"\t"<<sd;
+        allN += nw;
+        const double mean = nw>0 ? s1/nw : 0.0;
+        const double rms = nw>0 ? std::sqrt(s2/nw) : 0.0;
+        const double sd = nw>1 ? std::sqrt(std::max(0.0, (s2 - nw*mean*mean)/(nw-1))) : 0.0;
+        f<<(j+mini)<<"\t"<<x[j]<<"\t"<<(n>0 && nw==double(n) ? n : int(std::lround(nw)))<<"\t"<<mean<<"\t"<<rms<<"\t"<<sd;
         if(timeCol) f<<"\t"<<t[j];
         f<<"\n";
         qx[j] = x[j]; qmean[j] = mean; qrms[j] = rms;
@@ -5435,11 +5719,26 @@ void MainWindow::plotResidualStatistics()
     f.close();
 
     if(runow!=0) return;     // batch mode: file only
+    QVector<double> qn(num);
+    for(int j=0; j<num; j++) qn[j] = j+mini;
+    drawResidualStatistics(qn, qx, qmean, qrms, phase, xlabel, allN>0 ? std::sqrt(allS2/allN) : -1.0);
+}
+
+//****************************************
+// Plots of the residuals per spectrum (Output tab); qn: numbers of the spectra, qx: abscissa
+// (phase, time or number), allRms < 0: no line of the RMS of all spectra.
+//****************************************
+void MainWindow::drawResidualStatistics(const QVector<double> &qn, QVector<double> qx, const QVector<double> &qmean,
+                                        const QVector<double> &qrms, bool phase, QString xlabel, double allRms)
+{
+    const int num = qn.size();
+    if(num<1 || qx.size()!=num || qmean.size()!=num || qrms.size()!=num) return;
+    const double mini = qn[0];
     // against the phase (orbit mode): a second plot against the number of the spectrum; otherwise
     // (time or number) one plot against the number only (the file keeps the time)
     const bool twoPlots = phase;
     if(!twoPlots){
-        for(int j=0; j<num; j++) qx[j] = j+mini;
+        qx = qn;
         xlabel = "Spectrum";
     }
     ui->customPlot_6->setVisible(twoPlots);
@@ -5474,7 +5773,7 @@ void MainWindow::plotResidualStatistics()
         p->graph(p->graphCount()-1)->setName(name);
         yhi = std::max(yhi, y);
     };
-    if(allN>0) hline(std::sqrt(allS2/allN), Qt::DotLine, "RMS of all spectra");
+    if(allRms>=0) hline(allRms, Qt::DotLine, "RMS of all spectra");
     const double sig2 = knownSigma2();
     if(sig2>0) hline(std::sqrt(sig2), Qt::DashLine, "noise 1/(S/N)");
     p->xAxis->setLabel(xlabel);
@@ -5502,8 +5801,6 @@ void MainWindow::plotResidualStatistics()
     q->clearGraphs();
     q->clearItems();
     p->clearItems();
-    QVector<double> qn(num);
-    for(int j=0; j<num; j++) qn[j] = j+mini;
     q->addGraph();
     q->graph(0)->setData(qn, qrms);
     q->graph(0)->setLineStyle(QCPGraph::lsNone);
@@ -5517,12 +5814,12 @@ void MainWindow::plotResidualStatistics()
     QStringList outl;
     for(int j=0; j<num; j++){
         if(!(sig>0) || qrms[j] <= med + 5.0*sig) continue;
-        outl << QString::number(j+mini);
+        outl << QString::number(qn[j]);
         for(auto pr : {std::make_pair(q, qn[j]), std::make_pair(p, qx[j])}){
             auto *lab = new QCPItemText(pr.first);
             lab->position->setCoords(pr.second, qrms[j]);
             lab->setPositionAlignment(Qt::AlignLeft|Qt::AlignBottom);
-            lab->setText(" "+QString::number(j+mini));
+            lab->setText(" "+QString::number(qn[j]));
             lab->setColor(QColor(214,39,40));
         }
     }
@@ -5538,7 +5835,7 @@ void MainWindow::plotResidualStatistics()
         q->xAxis->setAutoSubTicks(false);
         q->xAxis->setSubTickCount(0);
     }
-    q->xAxis->setRange(mini-0.7, mini+num-0.3);
+    q->xAxis->setRange(qn.first()-0.7, qn.last()+0.3);
     setYRange(q, ylo, yhi + 0.15*(yhi-ylo));
     p->replot();
     q->replot();
@@ -5700,7 +5997,7 @@ bool MainWindow::analyseSolution()
             }
             for(int i=edge; i<logbin-edge; i++){
                 const arma::uword r = r0+i;
-                if(bad[i] || rowUncounted(r) || rowResExcluded(r)) continue;
+                if(bad[i] || rowUncounted(r) || rowResExcluded(r) || rowCountW(r)<0.5) continue;
                 if(range && !((W(r)>lo) && (W(r)<hi))) continue;
                 use[i] = 1;
             }
@@ -5827,7 +6124,7 @@ bool MainWindow::analyseSolution()
                 int n = 0;
                 for(int i=edge; i<logbin-edge; i++){
                     const arma::uword r = arma::uword(j)*logbin+i;
-                    if(W(r)<l1 || W(r)>l2 || rowUncounted(r)) continue;
+                    if(W(r)<l1 || W(r)>l2 || rowUncounted(r) || rowSolW(r)<0.5) continue;
                     const double d = C(r)-model(r);
                     s1 += d;
                     s2 += d*d;
@@ -5849,6 +6146,42 @@ bool MainWindow::analyseSolution()
     cout<<m.toStdString()<<endl;
     if(runow==0) ui->plainTextEdit_2->appendPlainText(m);
     return true;
+}
+
+//****************************************
+// Excluded ranges in the plot of the components (Model tab): filled = left out of the solution,
+// hatched = left out of the residuum only; blue: rest frame of A, red: of B, grey: frame of the
+// input spectra (in the plot of the components only approximately at their place).
+//****************************************
+void MainWindow::shadeRanges(QCustomPlot *p)
+{
+    p->clearItems();
+    auto draw = [&](const QString &name, bool solution){
+        if(name.trimmed().isEmpty()) return;
+        std::vector<dataio::FramedRange> rg;
+        std::string err;
+        if(!dataio::readFramedRanges((qPath+"/"+name.trimmed()).toStdString(), rg, err)) return;
+        for(const auto &r : rg){
+            if(r.frame=='B' && !ui->checkBox_4->isChecked()) continue;
+            const QColor col = r.frame=='A' ? QColor(31,119,180) : r.frame=='B' ? QColor(214,39,40) : QColor(110,110,110);
+            auto *rect = new QCPItemRect(p);
+            rect->topLeft->setTypeX(QCPItemPosition::ptPlotCoords);
+            rect->topLeft->setTypeY(QCPItemPosition::ptAxisRectRatio);
+            rect->bottomRight->setTypeX(QCPItemPosition::ptPlotCoords);
+            rect->bottomRight->setTypeY(QCPItemPosition::ptAxisRectRatio);
+            rect->topLeft->setCoords(r.from, 0.0);
+            rect->bottomRight->setCoords(r.to, 1.0);
+            QColor fill = col;
+            fill.setAlpha(solution ? 45 : 110);
+            rect->setBrush(solution ? QBrush(fill) : QBrush(fill, Qt::BDiagPattern));
+            rect->setPen(Qt::NoPen);
+            rect->setLayer("background");
+            rect->setClipToAxisRect(true);
+            rect->setSelectable(false);
+        }
+    };
+    if(ui->checkBox_mask->isChecked()) draw(ui->lineEdit_mask->text(), true);
+    if(ui->checkBox_resrange->isChecked()) draw(ui->lineEdit_resrange->text(), false);
 }
 
 void MainWindow::on_pushButton_stat_clicked()
@@ -6062,6 +6395,7 @@ void MainWindow::on_pushButton_6_clicked()
             innerYRange(e, f, plotTrim(e.size(), g_edgeMargin), lo, hi);
             setYRange(ui->customPlot, lo, hi);
         }
+        MainWindow::shadeRanges(ui->customPlot);
         ui->customPlot->replot();
 
         //telluric lines
@@ -6400,6 +6734,13 @@ void MainWindow::on_actionEditor_triggered()
     qEdit =new Edit(this);
     qEdit->seData(ui->lineEdit_4->text(), hgh, ui->doubleSpinBox_4->value());
     qEdit->setOrbitFile(qOrbitFile);
+    {
+        // show the current elements (best state if it is newer); "Apply" writes them, with the
+        // changes, to the orbital elements file, which then is newer and is used
+        std::vector<double> el;
+        QString src;
+        if(resolveOrbit(el, src)) qEdit->setElements(el);
+    }
     qEdit->show();
 }
 
@@ -7014,7 +7355,8 @@ const char *const kSettingsExtra[] = {
     "doubleSpinBox_telldet", "checkBox_resstatic",
     "checkBox_anaFit", "lineEdit_anaFit", "checkBox_anaLines", "lineEdit_lines", "lineEdit_anaLines",
     "lineEdit_lsGrid", "lineEdit_lsLines", "lineEdit_lsOut", "checkBox_lsSave",
-    "checkBox_alphaA", "checkBox_alphaB", "doubleSpinBox_alphaA", "doubleSpinBox_alphaB"};
+    "checkBox_alphaA", "checkBox_alphaB", "doubleSpinBox_alphaA", "doubleSpinBox_alphaB",
+    "checkBox_resrange", "lineEdit_resrange"};
 
 const char *const kSettingsHeaderV2 = "# Spectangular settings v2";
 
@@ -7116,6 +7458,8 @@ QString MainWindow::readSettings(const QString &fileName)
     ui->lineEdit_tellrange->setText("telluric_static.dat");
     ui->doubleSpinBox_telldet->setValue(5.0);
     ui->checkBox_resstatic->setChecked(false);
+    ui->checkBox_resrange->setChecked(false);
+    ui->lineEdit_resrange->setText("residuum_exclude.dat");
     ui->checkBox_alphaA->setChecked(false);
     ui->checkBox_alphaB->setChecked(false);
     ui->doubleSpinBox_alphaA->setValue(0.0);
@@ -7167,6 +7511,200 @@ QString MainWindow::readSettings(const QString &fileName)
     return msg.join(" ");
 }
 
+
+//****************************************
+// Amplitudes of the 2phi line strengths of the last fit: file next to the orbital elements file
+// (orbitelements.dat -> orbitelements_alpha.dat), lines "alpha_A value" and "alpha_B value".
+//****************************************
+QString MainWindow::alphaFileName() const
+{
+    const QFileInfo fi(qOrbitFile);
+    const QString dir = fi.path()=="." ? QString() : fi.path()+"/";
+    return dir+fi.completeBaseName()+"_alpha"+(fi.suffix().isEmpty() ? QString() : "."+fi.suffix());
+}
+
+bool MainWindow::writeAlphaFile()
+{
+    std::ofstream f((qPath+"/"+alphaFileName()).toStdString().c_str());
+    if(!f) return false;
+    f<<setprecision(14)<<"alpha_A "<<ui->doubleSpinBox_alphaA->value()<<"\n"
+     <<"alpha_B "<<ui->doubleSpinBox_alphaB->value()<<"\n";
+    return bool(f);
+}
+
+// Sets the amplitudes from the file if it is newer than the configuration file; message or empty
+QString MainWindow::restoreAlphaFile(const QString &configFile)
+{
+    const QFileInfo fa(qPath+"/"+alphaFileName());
+    if(!fa.exists()) return QString();
+    if(fa.lastModified() < QFileInfo(configFile).lastModified()) return QString();
+    QFile f(fa.absoluteFilePath());
+    if(!f.open(QIODevice::ReadOnly | QIODevice::Text)) return QString();
+    QTextStream in(&f);
+    double a[2] = {0.0, 0.0};
+    bool got[2] = {false, false};
+    while(!in.atEnd()){
+        const QStringList v = in.readLine().split(QRegExp("\\s+"), Qt::SkipEmptyParts);
+        if(v.size()<2) continue;
+        bool ok = false;
+        const double x = v[1].toDouble(&ok);
+        if(!ok || !std::isfinite(x) || std::fabs(x)>0.5) continue;
+        if(v[0]=="alpha_A"){ a[0] = x; got[0] = true; }
+        else if(v[0]=="alpha_B"){ a[1] = x; got[1] = true; }
+    }
+    if(!got[0] && !got[1]) return QString();
+    if(got[0]) ui->doubleSpinBox_alphaA->setValue(a[0]);
+    if(got[1]) ui->doubleSpinBox_alphaB->setValue(a[1]);
+    return QString("Amplitudes of the 2phi line strengths from %1 (newer than the configuration): alpha_A %2, alpha_B %3")
+            .arg(alphaFileName()).arg(ui->doubleSpinBox_alphaA->value(), 0, 'g', 8)
+            .arg(ui->doubleSpinBox_alphaB->value(), 0, 'g', 8);
+}
+
+//****************************************
+// Residuals per spectrum from the file of the Output tab (written by plotResidualStatistics),
+// e.g. after loading a configuration.
+//****************************************
+bool MainWindow::plotResidualStatisticsFile()
+{
+    QFile f(qPath+"/"+qDiffStat);
+    if(!f.open(QIODevice::ReadOnly | QIODevice::Text)) return false;
+    QTextStream in(&f);
+    QVector<double> qn, qx, qmean, qrms;
+    QString col2;
+    double s2 = 0.0;
+    double nAll = 0.0;
+    while(!in.atEnd()){
+        const QString l = in.readLine().trimmed();
+        if(l.isEmpty()) continue;
+        if(l.startsWith('#')){
+            const QStringList h = l.mid(1).trimmed().split('\t', Qt::SkipEmptyParts);
+            if(h.size()>1 && h[0].trimmed()=="spectrum") col2 = h[1].trimmed();
+            continue;
+        }
+        const QStringList v = l.split(QRegExp("\\s+"), Qt::SkipEmptyParts);
+        if(v.size()<6) continue;
+        double d[5];
+        bool ok = true;
+        for(int k=0; k<5 && ok; k++) d[k] = v[k].toDouble(&ok);
+        if(!ok) continue;
+        qn << d[0]; qx << d[1]; qmean << d[3]; qrms << d[4];
+        s2 += d[4]*d[4]*d[2];
+        nAll += d[2];
+    }
+    if(qn.isEmpty()) return false;
+    const bool phase = col2=="phase";
+    drawResidualStatistics(qn, qx, qmean, qrms, phase,
+                           phase ? "Orbital Phase" : (col2=="time" ? "Time" : "Spectrum"),
+                           nAll>0 ? std::sqrt(s2/nAll) : -1.0);
+    return true;
+}
+
+//****************************************
+// After loading a configuration (GUI): results of the last run in the work folder are shown
+// again (no computation): components, residuals per spectrum, convergence, orbital elements.
+//****************************************
+void MainWindow::showResultsFromFiles()
+{
+    if(runow!=0) return;
+    // nothing of a configuration loaded before stays visible
+    for(QCustomPlot *p : {ui->customPlot, ui->customPlot_2, ui->customPlot_4, ui->customPlot_5, ui->customPlot_6}){
+        p->clearGraphs();
+        p->clearItems();
+        p->replot();
+    }
+    ui->plainTextEdit->clear();
+    QStringList shown;
+    auto exists = [&](const QString &name){ return !name.trimmed().isEmpty() && QFile::exists(qPath+"/"+name.trimmed()); };
+    // components (and static spectrum): only if all files of the plot exist (no message boxes)
+    if(exists(ui->lineEdit_5->text()) && exists(ui->lineEdit_8->text()) && exists(ui->lineEdit_20->text())
+            && (!ui->checkBox_8->isChecked() || exists(ui->lineEdit_10->text()))){
+        const int keep = optfratios;
+        optfratios = 0;
+        MainWindow::on_pushButton_6_clicked();     // without the data no new residual statistics
+        optfratios = keep;
+        shown << "components";
+    }
+    if(MainWindow::plotResidualStatisticsFile()) shown << "residuals per spectrum ("+qDiffStat+")";
+    if(exists(qOptdata)){
+        MainWindow::plot_functionvalues();
+        shown << "convergence ("+qOptdata+")";
+        // iteration, evaluations and best residuum of the last run
+        std::vector<std::vector<double>> rows;
+        std::string e;
+        if(dataio::readTable((qPath+"/"+qOptdata).toStdString(), 3, rows, e) && !rows.empty()){
+            double best = rows[0][2];
+            for(const auto &r : rows) best = std::min(best, r[2]);
+            ui->spinBox_4->setValue(int(rows.back()[0]));
+            ui->spinBox_5->setValue(int(rows.back()[1]));
+            ui->lineEdit_7->setText(QString::number(best));
+        }
+    }
+    std::vector<double> el;
+    std::string err;
+    QString osrc;
+    if(resolveOrbit(el, osrc)){
+        ui->plainTextEdit_2->appendPlainText(
+            QString("Orbital elements from %1: P %2, e %3, K_A %4, K_B %5, gamma %6, T_peri %7, omega %8")
+                .arg(osrc).arg(el[0], 0, 'g', 10).arg(el[1], 0, 'g', 6).arg(el[2], 0, 'g', 8)
+                .arg(el[3], 0, 'g', 8).arg(el[4], 0, 'g', 8).arg(el[5], 0, 'f', 6).arg(el[6], 0, 'g', 8));
+    }
+    // errors of the last error estimation (table of the errors file)
+    if(exists(ui->lineEdit_24->text())){
+        QFile f(qPath+"/"+ui->lineEdit_24->text().trimmed());
+        if(f.open(QIODevice::ReadOnly | QIODevice::Text)){
+            QTextStream in(&f);
+            QStringList out;
+            bool table = false;
+            while(!in.atEnd()){
+                const QString l = in.readLine();
+                if(l.startsWith("# Element")){ table = true; continue; }
+                if(!table) continue;
+                if(l.trimmed().isEmpty()) break;
+                const QStringList v = l.split('\t');
+                bool ok1 = false, ok2 = false;
+                if(v.size()>=3){ v[1].toDouble(&ok1); v[2].toDouble(&ok2); }
+                if(ok1 && ok2)
+                    out << v[0]+" = "+QString::number(v[1].toDouble(), 'g', 10)+" +/- "+QString::number(v[2].toDouble(), 'g', 3);
+            }
+            if(!out.isEmpty()){
+                ui->plainTextEdit_2->appendPlainText("Errors in "+ui->lineEdit_24->text().trimmed()+" ("
+                    +QFileInfo(f).lastModified().toString("yyyy-MM-dd hh:mm")+"):");
+                for(const QString &l : out) ui->plainTextEdit_2->appendPlainText(l);
+            }
+        }
+    }
+    // RVs per spectrum (panel "RVs"): orbit mode from the elements and the times, otherwise from
+    // the RV file
+    {
+        const bool sb2 = ui->checkBox_4->isChecked();
+        std::vector<std::vector<double>> rows;
+        std::string e;
+        QStringList lines;
+        if(ui->checkBox_16->isChecked() && el.size()>=7
+                && dataio::readTable((qPath+"/"+ui->lineEdit_18->text()).toStdString(), 1, rows, e)){
+            for(size_t i=0; i<rows.size(); i++){
+                bool ok = true;
+                const double a = orbit::radialVelocity(rows[i][0], el[0], el[1], el[2], el[4], el[5], el[6], &ok);
+                const double b = orbit::radialVelocity(rows[i][0], el[0], el[1], el[3], el[4], el[5], el[6]+M_PI, &ok);
+                lines << QString::number(i)+" "+QString::number(a)+(sb2 ? " "+QString::number(b) : QString());
+            }
+        }
+        else if(ui->checkBox_2->isChecked()
+                && dataio::readTable((qPath+"/"+ui->lineEdit_2->text()).toStdString(), sb2 ? 2 : 1, rows, e)){
+            for(size_t i=0; i<rows.size(); i++)
+                lines << QString::number(i)+" "+QString::number(rows[i][0])+(sb2 ? " "+QString::number(rows[i][1]) : QString());
+        }
+        if(!lines.isEmpty()){
+            ui->plainTextEdit->clear();
+            for(const QString &l : lines) ui->plainTextEdit->appendPlainText(l);
+            shown << "RVs";
+        }
+    }
+    if(!shown.isEmpty())
+        ui->plainTextEdit_2->appendPlainText("Shown from the files of the work folder: "+shown.join(", ")
+                                             +". \"Read data\" and \"Solve\" compute them anew.");
+}
+
 //****************************************
 // Load/save configuration (File menu, batch mode, tests).
 // On loading, the folder of the configuration file becomes the work folder (Work Path),
@@ -7188,6 +7726,11 @@ QString MainWindow::loadConfiguration(const QString &file)
     g_configFile = fi.absoluteFilePath();
     g_configName = fi.completeBaseName();
     this->setWindowTitle("Spectangular - "+fi.fileName());
+    const QString a = restoreAlphaFile(fi.absoluteFilePath());
+    if(!a.isEmpty()){
+        cout<<a.toStdString()<<endl;
+        if(runow==0) ui->plainTextEdit_2->appendPlainText(a);
+    }
     return QString();
 }
 
@@ -7227,6 +7770,8 @@ void MainWindow::on_actionOpen_Configuration_triggered()
         return;
     }
     ui->plainTextEdit_2->appendPlainText("Configuration loaded: "+file+"; work path: "+qPath);
+    g_matrixValid = false;     // data of a configuration loaded before: "Read data"/"Solve" read anew
+    MainWindow::showResultsFromFiles();
 }
 
 void MainWindow::on_actionSave_Configuration_triggered()
@@ -8372,35 +8917,17 @@ void MainWindow::on_pushButton_15_clicked()
         dat.close();
     }
 
-    string orbit = qOrbitFile.toStdString();
-    std::ostringstream orbNameStream(orbit);
-    orbNameStream<<path<<"/"<<orbit;
-    std::string orbName = orbNameStream.str();
-
-    QFile checkorb(orbName.c_str());
-
-    if(!checkorb.exists()){
-        qDebug()<<"The file "<<checkorb.fileName()<<" does not exist.";
-        if(runow==0){
-            QMessageBox::information(this, "Error", "Error 6: File "+checkorb.fileName()+" does not exist! Set the orbital elements via the Editor.");
+    {
+        std::vector<double> el;
+        QString src;
+        if(!resolveOrbit(el, src)){
+            reportError("Error 6: File "+qPath+"/"+qOrbitFile+" does not exist! Set the orbital elements via the Editor.");
+            this->setCursor(QCursor(Qt::ArrowCursor));
+            error=1;
+            return;
         }
-        else{
-            cout<<"Error 6: File "<<path<<"/"<<orbit<<" does not exist! Set the orbital elements via the Editor."<<endl;
-        }
-        this->setCursor(QCursor(Qt::ArrowCursor));
-        error=1;
-       return;
-    }
-    else{
-
-        ifstream initorbit(orbName.c_str());
-
-        for(int i=0; i<7; i++){
-            initorbit >> eins;
-            istringstream istr1(eins);
-            istr1 >> orbele[i];
-        }
-        initorbit.close();
+        for(int i=0; i<7; i++) orbele[i]=el[i];
+        ui->plainTextEdit_2->appendPlainText("RVs from the orbital elements of "+src+".");
     }
 
     MainWindow::VAmplitudeA();

@@ -13,6 +13,30 @@ N = low). The commit is given in parentheses.
   together with the free orbital elements (orbit mode). For tidally deformed stars the
   disentangled spectra otherwise leave a mean O−M curve with half the orbital period.
   The amplitudes are written to the Messages and the log of the optimisation.
+- **Best state instead of overwritten inputs**: optimisations no longer overwrite the orbital
+  elements file; "Read data", "Solve" and every optimisation start take the best state
+  (`beststate_orbit`/`beststate_rv`) if it fits and is not older than the input, otherwise the
+  input (message which). The best state is written also after "Stop" (Nelder-Mead in orbit and RV
+  mode, also during the build of the simplex; Levenberg-Marquardt). Before, after Stop with
+  Nelder-Mead in the orbit mode and in the RV modes after every run, "Solve" used the start values
+  again. The Editor shows the current elements.
+- **2φ line strengths in the RV modes**: the phase is taken from the orbital elements file and the
+  times file, read with the data; before, the orbit in memory was used (none after a restart:
+  amplitudes silently without effect; or the orbit of an earlier run in the same session). Without
+  the files the amplitudes are not applied, with a warning. Orbit mode unchanged.
+- **Excluded ranges reorganised (Model tab)**: group "Solution (equation system)" with the
+  ranges left out of the solution, group "Residuum (evaluation only)" with a new file of ranges
+  left out of the residuum only (`residuum_exclude.dat`, Error 59); "Also exclude the ranges of
+  the static lines". Ranges can be given in the rest frame of A or B (third column `A`/`B`, default
+  `obs`), for the solution as well as for the residuum; they follow the RVs with continuous
+  per-pixel weights. Ranges are shaded in the plot of the components. Without the new options
+  the results are unchanged (bitwise identical output files in the regression test).
+- **Loading a configuration shows the last results**: components, residuals per spectrum,
+  convergence (iteration, evaluations, best residuum), RVs, orbital elements and errors from the
+  files of the work folder; plots and data of a configuration loaded before are cleared. Fitted 2φ
+  amplitudes are written to `orbitelements_alpha.dat` and restored from it when it is newer than
+  the configuration (also in batch mode). Levenberg-Marquardt writes the residuals per spectrum of
+  the best solution at the end (also in batch mode).
 - **Optimise flux ratios with Levenberg-Marquardt**: follows the "Method" of the Optimisation tab;
   parameters ln F_A/F_B per spectrum, residual vector, Auto Stop and simplex files as for the
   orbit; needs the criterion "Residuum" (Error 58). Batch option `--fluxratios`.

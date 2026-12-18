@@ -2,6 +2,7 @@
 #define EDIT_H
 
 #include <QDialog>
+#include <vector>
 
 namespace Ui {
 class Edit;
@@ -21,6 +22,7 @@ public slots:
     // (the fields show its elements if it exists, so that "Apply Orbit" does not overwrite
     // them with the defaults)
     void setOrbitFile(const QString &f);
+    void setElements(const std::vector<double> &v);   // P e K_A K_B gamma T_peri omega(rad)
 
 private slots:
     void on_spinBox_valueChanged();

@@ -170,6 +170,22 @@ void Edit::setOrbitFile(const QString &f)
 }
 
 //**************************************************
+// current elements of the main window (best state of the last optimisation if it is newer
+// than the orbital elements file); "Apply" writes them to the orbital elements file
+//**************************************************
+void Edit::setElements(const std::vector<double> &v)
+{
+    if(v.size()<7 || !(v[0]>0) || v[1]<0 || v[1]>=1) return;
+    ui->doubleSpinBox_6->setValue(v[0]);
+    ui->doubleSpinBox_7->setValue(v[1]);
+    ui->doubleSpinBox_8->setValue(v[2]);
+    ui->doubleSpinBox_9->setValue(v[3]);
+    ui->doubleSpinBox_10->setValue(v[4]);
+    ui->doubleSpinBox_11->setValue(v[5]);
+    ui->doubleSpinBox_12->setValue(std::fmod(v[6]*180.0/M_PI, 360.0));
+}
+
+//**************************************************
 //set rows in tables
 //**************************************************
 void Edit::on_spinBox_valueChanged()

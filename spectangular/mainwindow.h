@@ -16,6 +16,8 @@ enum class RunAction { Continue, Reinit, Done };
 #include <edit.h>
 #include <arithmetic.h>
 
+class QCustomPlot;
+
 namespace Ui {
 class MainWindow;
 }
@@ -203,6 +205,14 @@ private:
     bool lineScanSpectra(std::vector<double> &lam, std::vector<double> &fa, std::vector<double> &fb, bool report);
     bool lineFinderSpectra(std::vector<double> &lam, std::vector<double> &fa, std::vector<double> &fb, QString &source);
     void plotResidualStatistics();
+    void drawResidualStatistics(const QVector<double> &qn, QVector<double> qx, const QVector<double> &qmean,
+                                const QVector<double> &qrms, bool phase, QString xlabel, double allRms);
+    bool plotResidualStatisticsFile();
+    void showResultsFromFiles();
+    void shadeRanges(QCustomPlot *p);
+    QString alphaFileName() const;
+    bool writeAlphaFile();
+    QString restoreAlphaFile(const QString &configFile);
     bool ratioModelFromUi(fr::Model &m, std::string &err) const;
     void updateRatioControls();
     bool buildDesignMatrix(bool interactive);
